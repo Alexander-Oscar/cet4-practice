@@ -1,4 +1,5 @@
-/* CET-4 Practice — reader: paper view, answers, audio, lookup, ink. */
+/* CET-4 Practice — reader: paper spread (two-page booklet), answers, audio,
+ * lookup, per-page ink with pan + zoom. */
 (function () {
   "use strict";
   var C = window.CET4;
@@ -10,7 +11,7 @@
   var titleEl = document.getElementById("paper-title");
   var paperView = document.getElementById("paper-view");
   var answersView = document.getElementById("answers-view");
-  var paperWrap = document.getElementById("paper-wrap");
+  var paperWrap = document.querySelector(".wrap");
   var pdfLinks = document.getElementById("pdf-links");
   var audioEl = document.getElementById("audio");
   var audioNote = document.getElementById("audio-note");
@@ -19,12 +20,24 @@
   var timeLabel = document.getElementById("time-label");
   var doneBtn = document.getElementById("done-toggle");
   var modeBtn = document.getElementById("mode-toggle");
-  var inkCanvas = document.getElementById("ink");
   var inkbar = document.getElementById("inkbar");
+  var stageViewport = document.getElementById("stage-viewport");
+  var stage = document.getElementById("stage");
+  var spreadLabel = document.getElementById("spread-label");
+  var measureContent = document.getElementById("measure-content");
+  var measureProbeWrap = document.getElementById("measure-probe-wrap");
 
   var data = null;
   var inkMode = false;
+  var penSub = "draw"; // "draw" | "move"
   var lookupState = null; // {word, lang, trans}
+
+  /* ---------- sheet geometry (A4 ratio, CSS px) ---------- */
+  var SHEET_W = 640, SHEET_H = 905, SHEET_GAP = 24;
+  var SPREAD_W = SHEET_W * 2 + SHEET_GAP;
+  var PAD_T = 64, PAD_B = 56;
+  var CONTENT_H = SHEET_H - PAD_T - PAD_B; // 785
+  var BLOCK_MARGIN = { p: 16, h2: 32, note: 20, masthead: 18 };
 
   /* ---------- helpers ---------- */
   function esc(s) {
@@ -50,7 +63,9 @@
     answersView.classList.toggle("hidden", paper);
     tabPaper.classList.toggle("on", paper);
     tabAnswers.classList.toggle("on", !paper);
-    sizeCanvas();
+    // paper mode is a fixed app-like viewport (no page scroll); answers scrolls normally
+    document.body.style.overflow = paper ? "hidden" : "";
+    if (paper) layoutViewport();
   }
   tabPaper.addEventListener("click", function () { showTab("paper"); });
   tabAnswers.addEventListener("click", function () { showTab("answers"); });
@@ -62,8 +77,12 @@
   }
   themeBtn.addEventListener("click", function () { C.toggleTheme(); syncThemeBtn(); });
   syncThemeBtn();
-  document.getElementById("font-minus").addEventListener("click", function () { C.bumpFont(-1); sizeCanvas(); });
-  document.getElementById("font-plus").addEventListener("click", function () { C.bumpFont(1); sizeCanvas(); });
+  document.getElementById("font-minus").addEventListener("click", function () {
+    C.bumpFont(-1); repaginate(); layoutViewport();
+  });
+  document.getElementById("font-plus").addEventListener("click", function () {
+    C.bumpFont(1); repaginate(); layoutViewport();
+  });
 
   function syncDoneBtn() {
     var done = C.isDone(slug);
@@ -75,19 +94,315 @@
     syncDoneBtn();
   });
 
-  /* ---------- render ---------- */
-  function renderPaper() {
-    var html = "";
-    data.sections.forEach(function (sec) {
-      if (sec.key === "intro") {
-        html += '<div class="sec-note">' + paragraphs(sec.text) + "</div>";
-        return;
-      }
-      html += "<h2>" + esc(sec.title) + "</h2>" + paragraphs(sec.text);
+  /* ---------- blocks & pagination ---------- */
+  function buildBlocks() {
+    var blocks = [];
+    blocks.push({
+      type: "masthead",
+      html: '<div class="mast-cn">大学英语四级考试</div>'
+        + '<div class="mast-en">COLLEGE ENGLISH TEST &mdash; BAND 4</div>'
+        + '<div class="mast-sub">' + esc(data.label) + " &middot; 满分 710 分</div>",
     });
-    paperView.innerHTML = html;
-    C.tokenize(paperView);
+    data.sections.forEach(function (sec) {
+      if (sec.key === "intro") { blocks.push({ type: "note", text: sec.text }); return; }
+      blocks.push({ type: "h2", text: sec.title });
+      sec.text.split("\n").forEach(function (line) {
+        line = line.trim();
+        if (line) blocks.push({ type: "p", text: line });
+      });
+    });
+    return blocks;
   }
+  function blockNode(b) {
+    var el;
+    if (b.type === "masthead") {
+      el = document.createElement("div");
+      el.className = "masthead";
+      el.innerHTML = b.html;
+    } else if (b.type === "h2") {
+      el = document.createElement("h2");
+      el.textContent = b.text;
+    } else if (b.type === "note") {
+      el = document.createElement("div");
+      el.className = "sec-note";
+      el.innerHTML = b.text.split("\n").map(function (l) { return esc(l.trim()); }).filter(Boolean).join("<br>");
+    } else {
+      el = document.createElement("p");
+      el.textContent = b.text;
+    }
+    return el;
+  }
+  /* Height of one block's text rendered at sheet width (probe path, used
+   * only when splitting an oversized block). */
+  function measureTextHeight(type, text) {
+    var tag = type === "h2" ? "h2" : (type === "note" ? "div" : "p");
+    var el = document.createElement(tag);
+    if (type === "note") el.className = "sec-note";
+    el.textContent = text;
+    measureProbeWrap.innerHTML = "";
+    measureProbeWrap.appendChild(el);
+    return el.offsetHeight + (BLOCK_MARGIN[type] || 0);
+  }
+  /* Flow blocks into pages of CONTENT_H using real layout measurement.
+   * Never drops content: a block taller than one page is split by sentence
+   * (then word, then character) via CET4Paginate.chunkText. */
+  function chunkBlock(b) {
+    var text = b.text || "";
+    if (!text) return [];
+    if (window.CET4Paginate) {
+      return window.CET4Paginate.chunkText(text, CONTENT_H - 16, function (t) {
+        return measureTextHeight(b.type, t);
+      });
+    }
+    return [text];
+  }
+  function paginateBlocks(blocks) {
+    var pagesOut = [];
+    var cur = [];
+    measureContent.innerHTML = "";
+    function addBlock(b) {
+      var node = blockNode(b);
+      measureContent.appendChild(node);
+      if (measureContent.scrollHeight <= CONTENT_H) { cur.push(b); return; }
+      measureContent.removeChild(node);
+      if (cur.length === 0) {
+        var chunks = chunkBlock(b);
+        chunks.forEach(function (ch, i) {
+          var pb = { type: b.type, text: ch };
+          if (i < chunks.length - 1) pagesOut.push([pb]);
+          else {
+            cur.push(pb);
+            measureContent.appendChild(blockNode(pb));
+          }
+        });
+        if (!chunks.length) { // safety: never drop a block (e.g. masthead)
+          cur.push(b);
+          measureContent.appendChild(node);
+        }
+      } else {
+        pagesOut.push(cur);
+        cur = [];
+        measureContent.innerHTML = "";
+        addBlock(b); // retry on a fresh page (now empty -> fits or splits)
+      }
+    }
+    blocks.forEach(addBlock);
+    if (cur.length) pagesOut.push(cur);
+    // widow control: never end a page with a section heading
+    for (var i = 0; i < pagesOut.length - 1; i++) {
+      var last = pagesOut[i][pagesOut[i].length - 1];
+      if (last && last.type === "h2") {
+        pagesOut[i + 1].unshift(pagesOut[i].pop());
+        if (!pagesOut[i].length) { pagesOut.splice(i, 1); i--; }
+      }
+    }
+    return pagesOut;
+  }
+
+  var pages = []; // arrays of blocks
+  var spreadIndex = 0;
+  function totalSpreads() { return Math.max(1, Math.ceil(pages.length / 2)); }
+  function repaginate() {
+    if (!data) return;
+    var first = spreadIndex * 2;
+    pages = paginateBlocks(buildBlocks());
+    spreadIndex = Math.max(0, Math.min(totalSpreads() - 1, Math.floor(first / 2)));
+    renderSpread();
+  }
+
+  /* ---------- spread rendering ---------- */
+  function makeSheet(blocks, pageIndex) {
+    var sheet = document.createElement("div");
+    sheet.className = "sheet";
+    sheet.dataset.page = pageIndex;
+    var content = document.createElement("div");
+    content.className = "sheet-content";
+    if (blocks) blocks.forEach(function (b) { content.appendChild(blockNode(b)); });
+    else content.innerHTML = '<div class="sheet-blank"></div>';
+    var footer = document.createElement("div");
+    footer.className = "sheet-footer";
+    footer.textContent = "— 第 " + (pageIndex + 1) + " 页 —";
+    var canvas = document.createElement("canvas");
+    canvas.className = "ink-sheet";
+    canvas.dataset.page = pageIndex;
+    var dpr = window.devicePixelRatio || 1;
+    canvas.width = SHEET_W * dpr;
+    canvas.height = SHEET_H * dpr;
+    canvas.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+    sheet.appendChild(content);
+    sheet.appendChild(footer);
+    sheet.appendChild(canvas);
+    return sheet;
+  }
+  function renderSpread() {
+    stage.innerHTML = "";
+    var spread = document.createElement("div");
+    spread.className = "spread";
+    var i1 = spreadIndex * 2, i2 = i1 + 1;
+    spread.appendChild(makeSheet(pages[i1], i1));
+    spread.appendChild(makeSheet(pages[i2], i2));
+    stage.appendChild(spread);
+    C.tokenize(stage);
+    setupSheetCanvases();
+    updateSpreadLabel();
+    applyView();
+  }
+  function updateSpreadLabel() {
+    var first = spreadIndex * 2 + 1;
+    var last = Math.min(first + 1, pages.length);
+    spreadLabel.textContent = pages.length > 1
+      ? "第 " + first + "–" + last + " 页 / 共 " + pages.length + " 页"
+      : "第 1 页 / 共 1 页";
+    document.getElementById("spread-prev").disabled = spreadIndex <= 0;
+    document.getElementById("spread-next").disabled = spreadIndex >= totalSpreads() - 1;
+  }
+  function goSpread(i) {
+    var next = Math.max(0, Math.min(totalSpreads() - 1, i));
+    if (next === spreadIndex) return;
+    spreadIndex = next;
+    renderSpread();
+  }
+  document.getElementById("spread-prev").addEventListener("click", function () { goSpread(spreadIndex - 1); });
+  document.getElementById("spread-next").addEventListener("click", function () { goSpread(spreadIndex + 1); });
+  document.addEventListener("keydown", function (e) {
+    if (paperView.classList.contains("hidden")) return;
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+    if (e.key === "ArrowLeft") goSpread(spreadIndex - 1);
+    else if (e.key === "ArrowRight") goSpread(spreadIndex + 1);
+  });
+
+  /* ---------- view: fit / zoom / pan ---------- */
+  var view = { fit: 1, zoom: 1, tx: 0, ty: 0 };
+  function layoutViewport() {
+    if (paperView.classList.contains("hidden")) return;
+    var top = stageViewport.getBoundingClientRect().top;
+    var reserve = 24;
+    var nav = document.getElementById("spread-nav");
+    if (nav) reserve += nav.offsetHeight + 12;
+    if (!inkbar.classList.contains("hidden")) reserve += inkbar.offsetHeight + 8;
+    if (pdfLinks) reserve += pdfLinks.offsetHeight + 8;
+    var h = Math.max(320, Math.floor(window.innerHeight - top - reserve));
+    if (Math.abs(stageViewport.clientHeight - h) > 1) stageViewport.style.height = h + "px";
+    computeFit();
+    applyView();
+  }
+  function computeFit() {
+    var vw = stageViewport.clientWidth, vh = stageViewport.clientHeight;
+    if (vw <= 0 || vh <= 0) { view.fit = 1; return; }
+    view.fit = Math.min(vw / SPREAD_W, vh / SHEET_H, 1.5);
+    if (!(view.fit > 0)) view.fit = 1;
+  }
+  function contentSize() {
+    var t = view.fit * view.zoom;
+    return { w: SPREAD_W * t, h: SHEET_H * t, total: t };
+  }
+  function contentOverflows() {
+    var cs = contentSize();
+    return cs.w > stageViewport.clientWidth + 1 || cs.h > stageViewport.clientHeight + 1;
+  }
+  function clampPan() {
+    var vw = stageViewport.clientWidth, vh = stageViewport.clientHeight;
+    var cs = contentSize();
+    if (cs.w <= vw) view.tx = (vw - cs.w) / 2;
+    else view.tx = Math.max(vw - cs.w, Math.min(0, view.tx));
+    if (cs.h <= vh) view.ty = (vh - cs.h) / 2;
+    else view.ty = Math.max(vh - cs.h, Math.min(0, view.ty));
+  }
+  function applyView() {
+    clampPan();
+    var t = view.fit * view.zoom;
+    stage.style.transform = "translate(" + view.tx + "px," + view.ty + "px) scale(" + t + ")";
+    var zl = document.getElementById("zoom-label");
+    if (zl) zl.textContent = Math.round(view.zoom * 100) + "%";
+  }
+  function setZoom(nz, cx, cy) {
+    nz = Math.max(0.5, Math.min(3, nz));
+    var vw = stageViewport.clientWidth, vh = stageViewport.clientHeight;
+    cx = (cx === undefined) ? vw / 2 : cx;
+    cy = (cy === undefined) ? vh / 2 : cy;
+    var oldT = view.fit * view.zoom, newT = view.fit * nz;
+    if (oldT <= 0) oldT = 1;
+    view.tx = cx - (cx - view.tx) * (newT / oldT);
+    view.ty = cy - (cy - view.ty) * (newT / oldT);
+    view.zoom = nz;
+    applyView();
+  }
+  document.getElementById("zoom-in").addEventListener("click", function () { setZoom(view.zoom * 1.25); });
+  document.getElementById("zoom-out").addEventListener("click", function () { setZoom(view.zoom / 1.25); });
+  document.getElementById("zoom-reset").addEventListener("click", function () { setZoom(1); });
+
+  /* ---------- gestures: swipe to turn, drag to pan, pinch to zoom ---------- */
+  var pointers = new Map(); // id -> {x, y}
+  var pinch = null; // {d0, zoom0}
+  var gesture = null; // {startX, startY, lastX, lastY, turned, canPan}
+  stageViewport.addEventListener("pointerdown", function (e) {
+    if (e.target.closest && e.target.closest("button")) return;
+    if (inkMode && penSub === "draw") return; // canvas owns the pointer in draw mode
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      var pts = Array.from(pointers.values());
+      pinch = {
+        d0: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+        zoom0: view.zoom,
+      };
+      if (curStroke) { curStroke = null; redrawVisibleInk(); } // cancel in-progress stroke
+      cancelLP();
+      gesture = null;
+      return;
+    }
+    if (pointers.size > 2) return;
+    gesture = {
+      startX: e.clientX, startY: e.clientY,
+      lastX: e.clientX, lastY: e.clientY,
+      turned: false,
+      canPan: (inkMode && penSub === "move") || contentOverflows(),
+    };
+    try { stageViewport.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  stageViewport.addEventListener("pointermove", function (e) {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pointers.size === 2) {
+      var pts = Array.from(pointers.values());
+      var d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (pinch.d0 > 0) {
+        var rect = stageViewport.getBoundingClientRect();
+        setZoom(
+          pinch.zoom0 * d / pinch.d0,
+          (pts[0].x + pts[1].x) / 2 - rect.left,
+          (pts[0].y + pts[1].y) / 2 - rect.top
+        );
+      }
+      return;
+    }
+    if (!gesture) return;
+    var dx = e.clientX - gesture.lastX, dy = e.clientY - gesture.lastY;
+    gesture.lastX = e.clientX;
+    gesture.lastY = e.clientY;
+    if (gesture.canPan) {
+      view.tx += dx;
+      view.ty += dy;
+      applyView();
+    } else {
+      var totalDx = e.clientX - gesture.startX;
+      var totalDy = e.clientY - gesture.startY;
+      if (!gesture.turned && Math.abs(totalDx) > 60 && Math.abs(totalDx) > Math.abs(totalDy) * 1.5) {
+        gesture.turned = true;
+        if (totalDx < 0) goSpread(spreadIndex + 1);
+        else goSpread(spreadIndex - 1);
+      }
+    }
+  });
+  function endPointer(e) {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (pointers.size === 0) gesture = null;
+  }
+  stageViewport.addEventListener("pointerup", endPointer);
+  stageViewport.addEventListener("pointercancel", endPointer);
+
+  /* ---------- render answers (unchanged layout) ---------- */
   function renderAnswers() {
     var html = "";
     var ans = data.answers || { groups: [], raw: "" };
@@ -286,95 +601,141 @@
     if (!lookup.classList.contains("hidden") && !lookup.contains(e.target)) hideLookup();
   });
 
-  /* ---------- ink annotation ---------- */
-  var ctx = inkCanvas.getContext("2d");
-  var strokes = [];
+  /* ---------- ink annotation (one canvas per sheet, page coordinates) ---------- */
+  var inkPages = {}; // "pageIndex" -> [{color, width, points:[[x,y],...]}] in sheet CSS px
   var inkColor = "#1d1d1f";
   var inkWidth = 3;
   var drawing = false;
   var curStroke = null;
+  var curStrokePage = null;
   var activePointerId = null;
-  var INK_KEY = "cet4.ink." + slug;
+  var lastStrokePage = null;
+  var INK_KEY_V2 = "cet4.ink.v2." + slug;
+  var INK_KEY_V1 = "cet4.ink." + slug;
 
   function loadInk() {
+    inkPages = {};
     try {
-      var raw = localStorage.getItem(INK_KEY);
-      strokes = raw ? (JSON.parse(raw).strokes || []) : [];
-    } catch (e) { strokes = []; }
+      var raw = localStorage.getItem(INK_KEY_V2);
+      if (raw) {
+        var v2 = JSON.parse(raw);
+        inkPages = v2.pages || {};
+      } else {
+        // migrate v1 (points normalized 0..1 to the old scrolling paper column)
+        // onto page 0 scaled to sheet size; approximate, but keeps old notes
+        var raw1 = localStorage.getItem(INK_KEY_V1);
+        if (raw1) {
+          var v1 = JSON.parse(raw1);
+          var list = v1.strokes || [];
+          if (list.length) {
+            inkPages["0"] = list.map(function (s) {
+              return {
+                color: s.color, width: s.width,
+                points: s.points.map(function (pt) {
+                  return [pt[0] * SHEET_W, pt[1] * SHEET_H];
+                }),
+                migrated: true,
+              };
+            });
+            saveInk();
+          }
+        }
+      }
+    } catch (e) { inkPages = {}; }
   }
   function saveInk() {
-    try { localStorage.setItem(INK_KEY, JSON.stringify({ strokes: strokes })); } catch (e) {}
+    try { localStorage.setItem(INK_KEY_V2, JSON.stringify({ version: 2, pages: inkPages })); } catch (e) {}
   }
-  function sizeCanvas() {
-    var rect = paperWrap.getBoundingClientRect();
-    var dpr = window.devicePixelRatio || 1;
-    inkCanvas.width = Math.max(1, Math.round(rect.width * dpr));
-    inkCanvas.height = Math.max(1, Math.round(rect.height * dpr));
-    inkCanvas.style.width = rect.width + "px";
-    inkCanvas.style.height = rect.height + "px";
-    redrawInk();
+  function sheetPoint(canvas, e) {
+    // client coords -> sheet CSS px, correct under any zoom/pan transform
+    var rect = canvas.getBoundingClientRect();
+    return [
+      (e.clientX - rect.left) / rect.width * SHEET_W,
+      (e.clientY - rect.top) / rect.height * SHEET_H,
+    ];
   }
-  function drawStroke(stroke, scaleX, scaleY) {
+  function drawStrokeOn(ctx, stroke) {
     if (!stroke.points.length) return;
     ctx.strokeStyle = stroke.color;
-    ctx.lineWidth = stroke.width * (window.devicePixelRatio || 1);
+    ctx.lineWidth = stroke.width;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.beginPath();
     stroke.points.forEach(function (pt, i) {
-      var x = pt[0] * scaleX, y = pt[1] * scaleY;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      if (i === 0) ctx.moveTo(pt[0], pt[1]);
+      else ctx.lineTo(pt[0], pt[1]);
     });
     ctx.stroke();
   }
-  function redrawInk() {
-    var rect = paperWrap.getBoundingClientRect();
-    var dpr = window.devicePixelRatio || 1;
-    ctx.clearRect(0, 0, inkCanvas.width, inkCanvas.height);
-    strokes.forEach(function (s) { drawStroke(s, rect.width * dpr, rect.height * dpr); });
-    if (curStroke) drawStroke(curStroke, rect.width * dpr, rect.height * dpr);
+  function redrawSheetCanvas(canvas) {
+    var page = parseInt(canvas.dataset.page, 10);
+    var ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    (inkPages[String(page)] || []).forEach(function (s) { drawStrokeOn(ctx, s); });
+    if (curStroke && curStrokePage === page) drawStrokeOn(ctx, curStroke);
   }
-  function inkPoint(e) {
-    var rect = paperWrap.getBoundingClientRect();
-    return [(e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height];
+  function redrawVisibleInk() {
+    Array.prototype.forEach.call(stage.querySelectorAll(".ink-sheet"), redrawSheetCanvas);
   }
-  inkCanvas.addEventListener("pointerdown", function (e) {
-    if (!inkMode || drawing) return;
-    e.preventDefault();
-    drawing = true;
-    activePointerId = e.pointerId;
-    try { inkCanvas.setPointerCapture(e.pointerId); } catch (err) {}
-    curStroke = { color: inkColor, width: inkWidth, points: [inkPoint(e)] };
-    redrawInk();
-  });
-  inkCanvas.addEventListener("pointermove", function (e) {
-    if (!drawing || e.pointerId !== activePointerId || !curStroke) return;
-    e.preventDefault();
-    curStroke.points.push(inkPoint(e));
-    redrawInk();
-  });
-  function endStroke(e) {
-    if (!drawing || (e && e.pointerId !== activePointerId)) return;
-    drawing = false;
-    activePointerId = null;
-    if (curStroke && curStroke.points.length > 1) {
-      strokes.push(curStroke);
-      saveInk();
-    }
-    curStroke = null;
-    redrawInk();
+  function setupSheetCanvases() {
+    Array.prototype.forEach.call(stage.querySelectorAll(".ink-sheet"), function (canvas) {
+      var page = parseInt(canvas.dataset.page, 10);
+      redrawSheetCanvas(canvas);
+      canvas.addEventListener("pointerdown", function (e) {
+        if (!inkMode || penSub !== "draw" || drawing) return;
+        e.preventDefault();
+        e.stopPropagation(); // keep the viewport gesture system out of drawing
+        drawing = true;
+        activePointerId = e.pointerId;
+        curStrokePage = page;
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+        curStroke = { color: inkColor, width: inkWidth, points: [sheetPoint(canvas, e)] };
+        redrawSheetCanvas(canvas);
+      });
+      canvas.addEventListener("pointermove", function (e) {
+        if (!drawing || e.pointerId !== activePointerId || !curStroke) return;
+        e.preventDefault();
+        curStroke.points.push(sheetPoint(canvas, e));
+        redrawSheetCanvas(canvas);
+      });
+      function endStroke(e) {
+        if (!drawing || (e && e.pointerId !== activePointerId)) return;
+        drawing = false;
+        activePointerId = null;
+        if (curStroke && curStroke.points.length > 1) {
+          var key = String(curStrokePage);
+          (inkPages[key] = inkPages[key] || []).push(curStroke);
+          lastStrokePage = curStrokePage;
+          saveInk();
+        }
+        curStroke = null;
+        redrawVisibleInk();
+      }
+      canvas.addEventListener("pointerup", endStroke);
+      canvas.addEventListener("pointercancel", endStroke);
+    });
   }
-  inkCanvas.addEventListener("pointerup", endStroke);
-  inkCanvas.addEventListener("pointercancel", endStroke);
 
+  /* ---------- pen mode (draw / move) ---------- */
+  function syncPenMode() {
+    stageViewport.classList.toggle("pen-draw", inkMode && penSub === "draw");
+    stageViewport.classList.toggle("pen-move", inkMode && penSub === "move");
+    document.getElementById("pen-draw").classList.toggle("on", penSub === "draw");
+    document.getElementById("pen-move").classList.toggle("on", penSub === "move");
+  }
   modeBtn.addEventListener("click", function () {
     inkMode = !inkMode;
-    inkCanvas.classList.toggle("off", !inkMode);
     inkbar.classList.toggle("hidden", !inkMode);
     modeBtn.classList.toggle("on", inkMode);
     modeBtn.textContent = inkMode ? "📖 阅读模式" : "✏️ 画笔模式";
-    if (inkMode) { hideLookup(); sizeCanvas(); }
+    if (inkMode) { hideLookup(); penSub = "draw"; syncPenMode(); }
+    layoutViewport();
+  });
+  document.getElementById("pen-draw").addEventListener("click", function () {
+    penSub = "draw"; syncPenMode();
+  });
+  document.getElementById("pen-move").addEventListener("click", function () {
+    penSub = "move"; syncPenMode();
   });
   inkbar.addEventListener("click", function (e) {
     var sw = e.target.closest(".swatch");
@@ -387,45 +748,62 @@
     inkWidth = parseInt(e.target.value, 10) || 3;
   });
   document.getElementById("ink-undo").addEventListener("click", function () {
-    strokes.pop();
+    var page = lastStrokePage;
+    if (page === null || !(inkPages[String(page)] || []).length) {
+      var keys = Object.keys(inkPages).map(Number).sort(function (a, b) { return b - a; });
+      page = null;
+      for (var i = 0; i < keys.length; i++) {
+        if ((inkPages[String(keys[i])] || []).length) { page = keys[i]; break; }
+      }
+    }
+    if (page === null) return;
+    inkPages[String(page)].pop();
     saveInk();
-    redrawInk();
+    redrawVisibleInk();
   });
   document.getElementById("ink-clear").addEventListener("click", function () {
-    if (!strokes.length) return;
+    if (!Object.keys(inkPages).some(function (k) { return (inkPages[k] || []).length; })) return;
     if (confirm("清除本套全部手写批注？")) {
-      strokes = [];
+      inkPages = {};
       saveInk();
-      redrawInk();
+      redrawVisibleInk();
     }
   });
-  window.addEventListener("resize", function () { if (inkMode) sizeCanvas(); });
+
+  /* ---------- resize / orientation ---------- */
+  var resizeTimer = null;
+  window.addEventListener("resize", function () {
+    layoutViewport();
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { if (data) repaginate(); }, 300);
+  });
   if (window.ResizeObserver) {
-    new ResizeObserver(function () { if (inkMode) sizeCanvas(); }).observe(paperWrap);
+    new ResizeObserver(function () { layoutViewport(); }).observe(stageViewport);
   }
 
   /* ---------- load ---------- */
   if (!slug) {
     titleEl.textContent = "未指定试卷";
-    paperView.innerHTML = '<div class="notice">请从首页选择一套试卷。</div>';
+    stage.innerHTML = '<div class="notice">请从首页选择一套试卷。</div>';
   } else {
     document.title = slug + " · 四级真题练习";
     C.loadJSON("data/" + slug + ".json", "data/" + slug + ".js", "__CET4_SET__")
       .then(function (d) {
         data = d;
         titleEl.textContent = d.label;
-        renderPaper();
+        repaginate();
         renderAnswers();
         setupAudio();
         syncDoneBtn();
         loadInk();
+        redrawVisibleInk();
         pdfLinks.innerHTML = '原站链接：<a href="' + d.pdf_url + '">试卷 PDF</a> · <a href="'
           + d.answers_pdf_url + '">答案 PDF</a> · <a href="' + d.page_url + '">原站试卷页</a>';
-        sizeCanvas();
+        layoutViewport();
       })
       .catch(function (err) {
         titleEl.textContent = slug;
-        paperView.innerHTML = '<div class="notice">加载试卷失败：' + err.message + "</div>";
+        stage.innerHTML = '<div class="notice">加载试卷失败：' + err.message + "</div>";
       });
   }
 })();

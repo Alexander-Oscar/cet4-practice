@@ -189,3 +189,77 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
   .set-grid { grid-template-columns: repeat(3, 1fr); }
   .hero h1 { font-size: 32px; }
 }
+
+/* ---------- paper spread ("卷子模式") ---------- */
+.reader-wrap { max-width: none; padding: 0 12px 64px; }
+.reader-wrap .answers { max-width: 860px; margin: 0 auto; }
+.spread-view { max-width: 1400px; margin: 0 auto; }
+.stage-viewport {
+  position: relative; overflow: hidden;
+  background: var(--surface-2); border-radius: 12px;
+  touch-action: none; overscroll-behavior: none;
+  -webkit-user-select: none; user-select: none;
+}
+.stage {
+  position: absolute; left: 0; top: 0;
+  width: 1304px; height: 905px;
+  transform-origin: 0 0; will-change: transform;
+}
+.spread { display: flex; gap: 24px; width: 1304px; height: 905px; }
+.sheet {
+  position: relative; flex: 0 0 640px;
+  width: 640px; height: 905px;
+  background: #fffefb; color: #1d1d1f;
+  border: 1px solid #e3e0d8; border-radius: 4px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .18);
+  padding: 64px 56px 56px; overflow: hidden;
+}
+.sheet-content { font-size: var(--reader-fs); line-height: 1.85; word-break: break-word; }
+.sheet > .sheet-content { height: 100%; }
+.sheet-content h2 { font-size: 1.22em; margin: 22px 0 10px; }
+.sheet-content h2:first-child { margin-top: 0; }
+.sheet-content p { margin: 8px 0; }
+.sheet-content .w { border-radius: 4px; }
+.sheet-content .w.lp { background: #dbeafe; }
+.sheet-content .sec-note {
+  background: #f6f4ee; border: 1px dashed #d9d7d0;
+  border-radius: 10px; padding: 10px 14px; font-size: .85em; color: #6e6e73;
+  margin: 10px 0;
+}
+.masthead { text-align: center; margin: 0 0 18px; padding-bottom: 14px; border-bottom: 2px solid #1d1d1f; }
+.mast-cn { font-size: 1.5em; font-weight: 700; letter-spacing: .12em; }
+.mast-en { font-size: .72em; letter-spacing: .28em; color: #6e6e73; margin-top: 4px; }
+.mast-sub { font-size: .85em; color: #6e6e73; margin-top: 6px; }
+.sheet-footer {
+  position: absolute; left: 0; right: 0; bottom: 14px;
+  text-align: center; font-size: 13px; color: #a1a1a6;
+}
+.sheet-blank { height: 100%; }
+.ink-sheet {
+  position: absolute; inset: 0; z-index: 5;
+  width: 640px; height: 905px;
+  pointer-events: none; touch-action: none;
+}
+.pen-draw .ink-sheet { pointer-events: auto; }
+.spread-nav {
+  display: flex; align-items: center; justify-content: center;
+  gap: 10px; padding: 10px 0 4px; flex-wrap: wrap;
+}
+.spread-label {
+  font-size: 16px; color: var(--muted); min-width: 170px; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.zoomctl { display: flex; gap: 6px; align-items: center; margin-left: 8px; }
+.zoom-label {
+  min-width: 52px; text-align: center; font-size: 15px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+/* hidden pagination measurement area (same width/font as a sheet) */
+#measure { position: absolute; left: -99999px; top: 0; visibility: hidden; width: 528px; }
+#measure .sheet-content { font-size: var(--reader-fs); line-height: 1.85; }
+
+/* ink canvas (legacy single-canvas rules kept for safety; unused now) */
+#ink.off { display: none; }
+/* measure box: hairline padding stops first/last-child margins collapsing
+   out of the scroll area, so scrollHeight matches real sheet layout */
+#measure-content { padding-top: 0.01px; padding-bottom: 0.01px; }
