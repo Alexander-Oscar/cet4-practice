@@ -41,23 +41,45 @@
   </div>
 </div>
 
-<div class="wrap">
-  <div class="paper-wrap" id="paper-wrap">
-    <div class="paper" id="paper-view"></div>
-    <div class="paper answers hidden" id="answers-view"></div>
-    <canvas id="ink" class="off"></canvas>
+<div class="wrap reader-wrap">
+  <div class="spread-view" id="paper-view">
+    <div class="stage-viewport" id="stage-viewport">
+      <div class="stage" id="stage"></div>
+    </div>
+    <div class="spread-nav" id="spread-nav">
+      <button type="button" id="spread-prev">‹ 上一跨页</button>
+      <span class="spread-label" id="spread-label">第 1–2 页</span>
+      <button type="button" id="spread-next">下一跨页 ›</button>
+      <span class="zoomctl">
+        <button type="button" id="zoom-out" aria-label="缩小">－</button>
+        <span class="zoom-label" id="zoom-label">100%</span>
+        <button type="button" id="zoom-in" aria-label="放大">＋</button>
+        <button type="button" id="zoom-reset">重置</button>
+      </span>
+    </div>
   </div>
+  <div class="paper answers hidden" id="answers-view"></div>
   <div class="inkbar hidden" id="inkbar">
-    <span style="font-size:15px;color:var(--muted)">画笔（电容笔 / 手指）：</span>
+    <div class="seg" id="pen-sub">
+      <button type="button" id="pen-draw" class="on">✏️ 画</button>
+      <button type="button" id="pen-move">✋ 移</button>
+    </div>
+    <span style="font-size:15px;color:var(--muted)">画笔：</span>
     <button type="button" class="swatch on" data-color="#1d1d1f" style="background:#1d1d1f" aria-label="黑色"></button>
     <button type="button" class="swatch" data-color="#d70015" style="background:#d70015" aria-label="红色"></button>
     <button type="button" class="swatch" data-color="#0071e3" style="background:#0071e3" aria-label="蓝色"></button>
     <label style="font-size:15px">粗细 <input type="range" id="ink-width" min="2" max="8" step="1" value="3"></label>
     <button type="button" id="ink-undo">撤销</button>
     <button type="button" id="ink-clear">清除本套批注</button>
-    <span style="font-size:14px;color:var(--muted)">画笔模式下页面不随手指滚动，写完请切回阅读模式。</span>
+    <span style="font-size:14px;color:var(--muted)">画：写字画线；移：拖动页面、双指缩放；画笔下双指也可缩放。</span>
   </div>
   <p id="pdf-links" style="font-size:15px;color:var(--muted)"></p>
+</div>
+
+<!-- hidden measurement area for pagination (same width/font as a sheet) -->
+<div id="measure" aria-hidden="true">
+  <div class="sheet-content" id="measure-content"></div>
+  <div class="sheet-content" id="measure-probe-wrap"></div>
 </div>
 
 <div class="lookup hidden" id="lookup" role="dialog" aria-label="查词">
@@ -75,6 +97,7 @@
 
 <audio id="audio" preload="metadata"></audio>
 <script src="assets/common.js"></script>
+<script src="assets/paginate.js"></script>
 <script src="assets/reader.js"></script>
 </body>
 </html>
