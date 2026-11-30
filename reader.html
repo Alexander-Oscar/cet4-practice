@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>做题 · 四级真题练习</title>
 <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -71,6 +71,7 @@
     <label style="font-size:15px">粗细 <input type="range" id="ink-width" min="2" max="8" step="1" value="3"></label>
     <button type="button" id="ink-undo">撤销</button>
     <button type="button" id="ink-clear">清除本套批注</button>
+    <button type="button" id="ink-view-reset">⟲ 重置视图</button>
     <span style="font-size:14px;color:var(--muted)">画：写字画线；移：拖动页面、双指缩放；画笔下双指也可缩放。</span>
   </div>
   <p id="pdf-links" style="font-size:15px;color:var(--muted)"></p>
@@ -80,6 +81,7 @@
 <div class="fab hidden" id="restore-fab">
   <button type="button" id="fab-audio" class="fab-btn hidden" aria-label="恢复听力条" title="恢复听力条">♪</button>
   <button type="button" id="fab-nav" class="fab-btn hidden" aria-label="恢复导航条" title="恢复导航条">⋯</button>
+  <button type="button" id="fab-reset" class="fab-btn hidden" aria-label="重置视图" title="重置视图（100% 并居中）">⟲</button>
 </div>
 
 <!-- hidden measurement area for pagination (same width/font as a sheet) -->
