@@ -25,7 +25,11 @@ html[data-theme="dark"] {
   --accent-soft: #12283d;
   --shadow: 0 2px 12px rgba(0, 0, 0, .4);
 }
-* { box-sizing: border-box; }
+/* never let the browser's double-tap viewport zoom engage: the viewport
+ * meta already forbids scaling, and touch-action: manipulation removes the
+ * double-tap-zoom gesture from every chrome element (the paper stage keeps
+ * touch-action: none, which is stricter — this rule does not touch it) */
+html, body, .topbar, .audiobar, .spread-nav, .inkbar, .fab, .lookup, button { touch-action: manipulation; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -209,14 +213,14 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
 }
 .spread {
   display: flex; gap: 24px; width: 1464px; height: 1018px;
-  transition: transform .26s cubic-bezier(.22,.61,.36,1), opacity .26s cubic-bezier(.22,.61,.36,1);
+  transition: transform .22s cubic-bezier(.22,.61,.36,1), opacity .22s cubic-bezier(.22,.61,.36,1);
   will-change: transform, opacity;
 }
 /* page-turn animation: current spread slides out with a slight 3D tilt,
  * new spread slides in from the other side. Out phase is quicker
- * (ease-in, .22s), in phase is slower (ease-out, .26s); ~0.48s total. */
-.spread.turn-out-next { transform: translateX(-56px) rotateY(10deg); opacity: 0; transition-duration: .22s; transition-timing-function: cubic-bezier(.55,.06,.68,.19); }
-.spread.turn-out-prev { transform: translateX(56px) rotateY(-10deg); opacity: 0; transition-duration: .22s; transition-timing-function: cubic-bezier(.55,.06,.68,.19); }
+ * (ease-in, .18s), in phase is slower (ease-out, .22s); ~0.40s total. */
+.spread.turn-out-next { transform: translateX(-56px) rotateY(10deg); opacity: 0; transition-duration: .18s; transition-timing-function: cubic-bezier(.55,.06,.68,.19); }
+.spread.turn-out-prev { transform: translateX(56px) rotateY(-10deg); opacity: 0; transition-duration: .18s; transition-timing-function: cubic-bezier(.55,.06,.68,.19); }
 .spread.turn-in-next { transform: translateX(56px) rotateY(-10deg); opacity: 0; }
 .spread.turn-in-prev { transform: translateX(-56px) rotateY(10deg); opacity: 0; }
 .sheet {

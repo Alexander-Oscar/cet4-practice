@@ -64,17 +64,35 @@
    * canPan: true when a slow drag already means something else (move mode /
    * zoomed-in pan, or drawing) — then only a fast flick turns the page.
    * Returns "next" | "prev" | null.
-   * Thresholds: min 40px horizontal, horizontal-dominant (>= 1.5x the
-   * vertical travel), fast = >= 0.6 px/ms (~600 px/s). In reading mode a
+   * Thresholds: min 30px horizontal, horizontal-dominant (>= 1.2x the
+   * vertical travel), fast = >= 0.35 px/ms (~350 px/s). In reading mode a
    * slow drag of >= 60px also turns (keeps the old behaviour). */
   function decideSwipe(dx, dy, dtMs, canPan) {
     var adx = Math.abs(dx), ady = Math.abs(dy);
-    if (adx < 40) return null;
-    if (adx < ady * 1.5) return null;
+    if (adx < 30) return null;
+    if (adx < ady * 1.2) return null;
     var speed = adx / Math.max(dtMs, 1);
-    if (speed >= 0.6) return dx < 0 ? "next" : "prev";
+    if (speed >= 0.35) return dx < 0 ? "next" : "prev";
     if (!canPan && adx >= 60) return dx < 0 ? "next" : "prev";
     return null;
+  }
+
+  /* Clamp one pan axis after a zoom/pan change. If the content fits the
+   * viewport it is centred; otherwise the offset is clamped so the content
+   * always covers the viewport and can never be panned out of sight.
+   * Pure — same formula the reader's clampPan() applies per axis. */
+  function clampPanValue(pos, viewSize, contentSize) {
+    if (contentSize <= viewSize) return (viewSize - contentSize) / 2;
+    return Math.max(viewSize - contentSize, Math.min(0, pos));
+  }
+
+  /* Double-tap decision for the app-level zoom toggle: two taps within
+   * 300ms and 24px of each other. Pure. */
+  function matchDoubleTap(prev, cur) {
+    if (!prev || !cur) return false;
+    var dt = cur.t - prev.t;
+    if (dt <= 0 || dt > 300) return false;
+    return Math.hypot(cur.x - prev.x, cur.y - prev.y) <= 24;
   }
 
   /* Find the word span (.w) at a screen point, for long-press lookup.
@@ -112,7 +130,7 @@
     return w;
   }
 
-  var api = { splitSentences: splitSentences, chunkText: chunkText, decideSwipe: decideSwipe, pickWordAtPoint: pickWordAtPoint };
+  var api = { splitSentences: splitSentences, chunkText: chunkText, decideSwipe: decideSwipe, pickWordAtPoint: pickWordAtPoint, clampPanValue: clampPanValue, matchDoubleTap: matchDoubleTap };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.CET4Paginate = api;
 })(typeof window !== "undefined" ? window : global);

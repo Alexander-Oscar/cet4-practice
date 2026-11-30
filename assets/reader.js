@@ -263,21 +263,28 @@
     document.getElementById("spread-next").disabled = spreadIndex >= totalSpreads() - 1;
   }
   /* Page turn with a book-like animation: the current spread slides out
-   * with a slight 3D tilt (~220ms, ease-in), the new spread slides in from
-   * the other side (~260ms, ease-out), ~480ms total. The animation only
+   * with a slight 3D tilt (~180ms, ease-in), the new spread slides in from
+   * the other side (~220ms, ease-out), ~400ms total. The animation only
    * moves the .spread element's transform — sheet content and ink canvases
-   * are untouched, so strokes stay glued to their pages. During the
-   * animation further turns are locked; reduced-motion users get an
-   * instant switch. */
+   * are untouched, so strokes stay glued to their pages. A swipe that
+   * lands mid-animation is no longer swallowed: the latest requested
+   * direction is queued (pendingTurn) and runs as soon as the animation
+   * finishes; reduced-motion users get an instant switch. */
+  var pendingTurn = 0; // queued turn direction (+1 / -1) while `turning`
   function goSpread(i, animate) {
     var next = Math.max(0, Math.min(totalSpreads() - 1, i));
-    if (next === spreadIndex || turning) return;
-    var dir = next > spreadIndex ? "next" : "prev";
+    if (next === spreadIndex) return;
     if (animate === false || reduceMotion) {
       spreadIndex = next;
+      pendingTurn = 0;
       renderSpread();
       return;
     }
+    if (turning) {
+      pendingTurn = next > spreadIndex ? 1 : -1;
+      return;
+    }
+    var dir = next > spreadIndex ? "next" : "prev";
     turning = true;
     cancelLP();
     var outClass = dir === "next" ? "turn-out-next" : "turn-out-prev";
@@ -292,11 +299,16 @@
         void newSpread.offsetWidth; // force reflow so the transition runs
         newSpread.classList.remove(inClass);
       }
-      setTimeout(function () { turning = false; }, 260);
+      setTimeout(function () {
+        turning = false;
+        var p = pendingTurn;
+        pendingTurn = 0;
+        if (p) goSpread(spreadIndex + p);
+      }, 220);
     }
     if (spreadEl) {
       spreadEl.classList.add(outClass);
-      setTimeout(finishTurn, 220);
+      setTimeout(finishTurn, 180);
     } else {
       finishTurn();
     }
@@ -341,12 +353,20 @@
     return cs.w > stageViewport.clientWidth + 1 || cs.h > stageViewport.clientHeight + 1;
   }
   function clampPan() {
+    // after any zoom/pan change the spread is pulled back inside the
+    // viewport (centred when it fits) so it can never be panned or zoomed
+    // out of sight — the safety net for bug 3
     var vw = stageViewport.clientWidth, vh = stageViewport.clientHeight;
     var cs = contentSize();
-    if (cs.w <= vw) view.tx = (vw - cs.w) / 2;
-    else view.tx = Math.max(vw - cs.w, Math.min(0, view.tx));
-    if (cs.h <= vh) view.ty = (vh - cs.h) / 2;
-    else view.ty = Math.max(vh - cs.h, Math.min(0, view.ty));
+    var clamp = (window.CET4Paginate && window.CET4Paginate.clampPanValue) ||
+      function (pos, vs, csz) {
+        if (csz <= vs) return (vs - csz) / 2;
+        return Math.max(vs - csz, Math.min(0, pos));
+      };
+    view.tx = clamp(view.tx, vw, cs.w);
+    view.ty = clamp(view.ty, vh, cs.h);
+    if (!isFinite(view.tx)) view.tx = 0;
+    if (!isFinite(view.ty)) view.ty = 0;
   }
   function applyView() {
     clampPan();
@@ -356,6 +376,7 @@
     if (zl) zl.textContent = Math.round(view.zoom * 100) + "%";
   }
   function setZoom(nz, cx, cy) {
+    if (!isFinite(nz)) return;
     nz = Math.max(0.5, Math.min(3, nz));
     var vw = stageViewport.clientWidth, vh = stageViewport.clientHeight;
     cx = (cx === undefined) ? vw / 2 : cx;
@@ -366,7 +387,11 @@
     view.ty = cy - (cy - view.ty) * (newT / oldT);
     view.zoom = nz;
     applyView();
+    syncFab(); // the reset-view button appears whenever zoom != 100%
   }
+  /* Back to 100% and centred — the always-available escape hatch if the
+   * view ever ends up somewhere unexpected. */
+  function resetView() { setZoom(1); }
   document.getElementById("zoom-in").addEventListener("click", function () { setZoom(view.zoom * 1.25); });
   document.getElementById("zoom-out").addEventListener("click", function () { setZoom(view.zoom / 1.25); });
   document.getElementById("zoom-reset").addEventListener("click", function () { setZoom(1); });
@@ -376,7 +401,10 @@
   var pinch = null; // {d0, zoom0}
   var gesture = null; // {startX, startY, lastX, lastY, turned, canPan}
   stageViewport.addEventListener("pointerdown", function (e) {
-    if (turning) return;
+    // NB: no `if (turning) return` here on purpose — a swipe that starts
+    // mid-animation must still be recorded so goSpread() can queue it
+    // instead of swallowing it (bug 2); drawing still refuses to start
+    // mid-turn in the canvas handler below.
     if (e.target.closest && e.target.closest("button")) return;
     if (inkMode && penSub === "draw") return; // canvas owns the pointer in draw mode
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -425,30 +453,68 @@
       view.tx += dx;
       view.ty += dy;
       applyView();
-    } else {
-      var totalDx = e.clientX - gesture.startX;
-      var totalDy = e.clientY - gesture.startY;
-      if (!gesture.turned && window.CET4Paginate) {
-        // fast flick = turn (pen or finger: pointerType is not checked,
-        // a capacitive pen reports as touch and works the same way);
-        // slow drags pan in move mode and turn in reading mode (see decideSwipe)
-        var dir = window.CET4Paginate.decideSwipe(
-          totalDx, totalDy, evtTime(e) - gesture.startTime, gesture.canPan);
-        if (dir) {
-          gesture.turned = true;
-          cancelLP(); // a swipe must never pop up a lookup
-          goSpread(dir === "next" ? spreadIndex + 1 : spreadIndex - 1);
-        }
+    }
+    // fast flick = turn (pen or finger: pointerType is not checked, a
+    // capacitive pen reports as touch and works the same way). This runs
+    // in both branches — previously it only ran when canPan was false, so
+    // in move mode and in zoomed-in reading a flick did nothing but pan
+    // (bug 2's main cause). Slow drags still pan in move mode and turn in
+    // reading mode (see decideSwipe).
+    if (!gesture.turned && window.CET4Paginate) {
+      var dir = window.CET4Paginate.decideSwipe(
+        e.clientX - gesture.startX, e.clientY - gesture.startY,
+        evtTime(e) - gesture.startTime, gesture.canPan);
+      if (dir) {
+        gesture.turned = true;
+        cancelLP(); // a swipe must never pop up a lookup
+        goSpread(dir === "next" ? spreadIndex + 1 : spreadIndex - 1);
       }
     }
   });
+  /* Double-tap zoom toggle (app-level, replaces Safari's broken
+   * double-tap viewport zoom — see bug 3): two short, near-stationary
+   * taps on the paper within 300ms toggle between 100% and ~175%,
+   * anchored at the tap point. Only in reading / move mode: in draw mode
+   * a double-tap is two dots, and it must never zoom. */
+  var lastTap = null; // {x, y, t} of the previous single tap
+  function handleTap(x, y) {
+    if (inkMode && penSub === "draw") return;
+    if (paperView.classList.contains("hidden")) return;
+    if (!lookup.classList.contains("hidden")) return; // this tap closed the popup
+    var now = Date.now();
+    var cur = { x: x, y: y, t: now };
+    if (window.CET4Paginate && window.CET4Paginate.matchDoubleTap(lastTap, cur)) {
+      lastTap = null;
+      var rect = stageViewport.getBoundingClientRect();
+      if (view.zoom < 1.5) setZoom(1.75, x - rect.left, y - rect.top);
+      else resetView();
+    } else {
+      lastTap = cur;
+    }
+  }
   function endPointer(e) {
+    // a tap is a short, near-stationary press; anything else (draw, pan,
+    // pinch, flick) is not a tap and must not feed the double-tap detector
+    var tap = null;
+    if (gesture && !gesture.turned && !pinch) {
+      var dt = evtTime(e) - gesture.startTime;
+      var moved = Math.max(Math.abs(e.clientX - gesture.startX), Math.abs(e.clientY - gesture.startY));
+      if (dt < 300 && moved < 10) tap = { x: e.clientX, y: e.clientY };
+    }
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinch = null;
     if (pointers.size === 0) gesture = null;
+    if (tap && pointers.size === 0) handleTap(tap.x, tap.y);
   }
   stageViewport.addEventListener("pointerup", endPointer);
   stageViewport.addEventListener("pointercancel", endPointer);
+
+  /* Last line of defence against Safari's double-tap viewport zoom (the
+   * viewport meta + touch-action already disable it): a synthetic dblclick
+   * on the paper must never zoom the browser viewport. */
+  document.addEventListener("dblclick", function (e) {
+    if (e.target.closest && e.target.closest("#stage-viewport")) e.preventDefault();
+  }, { passive: false });
 
   /* ---------- render answers (unchanged layout) ---------- */
   function renderAnswers() {
@@ -598,27 +664,41 @@
    * point (caretRangeFromPoint / elementFromPoint), not from system
    * selection (unreliable under touch-action: none). Fires only if the
    * finger/pen stays put (move > 10px cancels); drawing, panning and
-   * fast swipes cancel it via cancelLP(). */
+   * fast swipes cancel it via cancelLP(). Works in ink mode too (bug 1):
+   * the paper/answers view listener covers reading mode and move mode,
+   * and the draw canvas arms the same timer directly (its pointerdown
+   * stops propagation, so the view listener never sees it). */
   var lpTimer = null, lpStart = null;
   function cancelLP() {
     if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; }
     lpStart = null;
   }
+  function armLP(x, y) {
+    cancelLP();
+    lpStart = { x: x, y: y };
+    lpTimer = setTimeout(function () {
+      var wordEl = null;
+      if (window.CET4Paginate && window.CET4Paginate.pickWordAtPoint && lpStart) {
+        wordEl = window.CET4Paginate.pickWordAtPoint(lpStart.x, lpStart.y, document);
+      }
+      if (!wordEl) { cancelLP(); return; }
+      // a long-press in draw mode discards the stroke that was just
+      // starting, so no stray dot is left on the page
+      if (drawing && curStroke) {
+        curStroke = null;
+        drawing = false;
+        activePointerId = null;
+        strokeStart = null;
+        redrawVisibleInk();
+      }
+      var lang = wordEl.classList.contains("zh") ? "zh" : "en";
+      showLookup(wordEl.textContent, lang, wordEl);
+      cancelLP();
+    }, 300);
+  }
   [paperView, answersView].forEach(function (view) {
     view.addEventListener("pointerdown", function (e) {
-      if (inkMode) return; // drawing takes precedence in ink mode
-      cancelLP();
-      lpStart = { x: e.clientX, y: e.clientY };
-      lpTimer = setTimeout(function () {
-        var wordEl = null;
-        if (window.CET4Paginate && window.CET4Paginate.pickWordAtPoint && lpStart) {
-          wordEl = window.CET4Paginate.pickWordAtPoint(lpStart.x, lpStart.y, document);
-        }
-        if (!wordEl) { cancelLP(); return; }
-        var lang = wordEl.classList.contains("zh") ? "zh" : "en";
-        showLookup(wordEl.textContent, lang, wordEl);
-        cancelLP();
-      }, 300);
+      armLP(e.clientX, e.clientY);
     });
     view.addEventListener("pointermove", function (e) {
       if (lpTimer && lpStart && Math.hypot(e.clientX - lpStart.x, e.clientY - lpStart.y) > 10) cancelLP();
@@ -760,6 +840,10 @@
         try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
         curStroke = { color: inkColor, width: inkWidth, points: [sheetPoint(canvas, e)] };
         redrawSheetCanvas(canvas);
+        // long-press lookup works in draw mode too (bug 1): hold still
+        // 300ms and the word under the pen is looked up (the stroke is
+        // discarded); moving > 10px cancels it and draws as usual
+        armLP(e.clientX, e.clientY);
       });
       canvas.addEventListener("pointermove", function (e) {
         if (!drawing || e.pointerId !== activePointerId || !curStroke) return;
@@ -810,15 +894,20 @@
   var restoreFab = document.getElementById("restore-fab");
   var fabAudio = document.getElementById("fab-audio");
   var fabNav = document.getElementById("fab-nav");
+  var fabReset = document.getElementById("fab-reset");
   var barState = { audio: true, nav: true }; // true = expanded
   var preInkBars = null; // bar state snapshot taken on entering ink mode
   function syncFab() {
     if (!restoreFab) return;
     var paperTab = !paperView.classList.contains("hidden");
+    // the reset-view button shows whenever the view is off its default
+    // (zoomed or panned) so there is always a way back to 100% + centred
+    var viewOffDefault = !!(view && Math.abs(view.zoom - 1) > 0.001);
     fabAudio.classList.toggle("hidden", barState.audio);
     fabNav.classList.toggle("hidden", barState.nav || !paperTab);
+    fabReset.classList.toggle("hidden", !viewOffDefault || !paperTab);
     restoreFab.classList.toggle("hidden",
-      barState.audio && (barState.nav || !paperTab));
+      barState.audio && (barState.nav || !paperTab) && !viewOffDefault);
   }
   function setBar(name, expanded) {
     barState[name] = !!expanded;
@@ -835,6 +924,7 @@
   });
   fabAudio.addEventListener("click", function () { setBar("audio", true); });
   fabNav.addEventListener("click", function () { setBar("nav", true); });
+  fabReset.addEventListener("click", function () { resetView(); });
 
   /* ---------- pen mode (draw / move) ---------- */
   function syncPenMode() {
@@ -866,6 +956,7 @@
     }
     layoutViewport();
   });
+  document.getElementById("ink-view-reset").addEventListener("click", resetView);
   document.getElementById("pen-draw").addEventListener("click", function () {
     penSub = "draw"; syncPenMode();
   });
