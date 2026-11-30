@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>做题 · 四级真题练习</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="index.html"><button type="button" class="ghost">‹ 返回</button></a>
+    <h1 id="paper-title">加载中…</h1>
+    <div class="seg" role="tablist">
+      <button type="button" id="tab-paper" class="on">做题</button>
+      <button type="button" id="tab-answers">答案</button>
+    </div>
+  </div>
+  <div class="topbar-inner" style="padding-top:0">
+    <button type="button" id="mode-toggle" class="small">✏️ 画笔模式</button>
+    <button type="button" id="font-minus" class="small">A−</button>
+    <button type="button" id="font-plus" class="small">A＋</button>
+    <button type="button" id="theme-toggle" class="small">🌙 深色</button>
+    <span class="spacer"></span>
+    <button type="button" id="done-toggle" class="small">✓ 标记已完成</button>
+  </div>
+</header>
+
+<div class="audiobar" id="audiobar">
+  <div class="audiobar-inner">
+    <button type="button" id="play-btn" class="primary">▶ 播放听力</button>
+    <span class="time" id="time-label">0:00 / 0:00</span>
+    <input type="range" id="seek" min="0" max="0" step="0.1" value="0" aria-label="进度">
+    <div class="speeds" id="speeds">
+      <button type="button" data-rate="0.75">0.75×</button>
+      <button type="button" data-rate="1" class="on">1×</button>
+      <button type="button" data-rate="1.25">1.25×</button>
+      <button type="button" data-rate="1.5">1.5×</button>
+    </div>
+    <div class="audio-note" id="audio-note"></div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="paper-wrap" id="paper-wrap">
+    <div class="paper" id="paper-view"></div>
+    <div class="paper answers hidden" id="answers-view"></div>
+    <canvas id="ink" class="off"></canvas>
+  </div>
+  <div class="inkbar hidden" id="inkbar">
+    <span style="font-size:15px;color:var(--muted)">画笔（电容笔 / 手指）：</span>
+    <button type="button" class="swatch on" data-color="#1d1d1f" style="background:#1d1d1f" aria-label="黑色"></button>
+    <button type="button" class="swatch" data-color="#d70015" style="background:#d70015" aria-label="红色"></button>
+    <button type="button" class="swatch" data-color="#0071e3" style="background:#0071e3" aria-label="蓝色"></button>
+    <label style="font-size:15px">粗细 <input type="range" id="ink-width" min="2" max="8" step="1" value="3"></label>
+    <button type="button" id="ink-undo">撤销</button>
+    <button type="button" id="ink-clear">清除本套批注</button>
+    <span style="font-size:14px;color:var(--muted)">画笔模式下页面不随手指滚动，写完请切回阅读模式。</span>
+  </div>
+  <p id="pdf-links" style="font-size:15px;color:var(--muted)"></p>
+</div>
+
+<div class="lookup hidden" id="lookup" role="dialog" aria-label="查词">
+  <button type="button" class="close small" id="lookup-close">✕</button>
+  <h3 id="lookup-word"></h3>
+  <p class="phon" id="lookup-phon"></p>
+  <p class="trans" id="lookup-trans"><span class="loading">翻译中…</span></p>
+  <p class="defs" id="lookup-defs"></p>
+  <div class="row">
+    <button type="button" id="lookup-speak">🔊 朗读</button>
+    <button type="button" id="lookup-save">＋ 加入生词本</button>
+    <a href="vocab.html"><button type="button">📖 生词本</button></a>
+  </div>
+</div>
+
+<audio id="audio" preload="metadata"></audio>
+<script src="assets/common.js"></script>
+<script src="assets/reader.js"></script>
+</body>
+</html>

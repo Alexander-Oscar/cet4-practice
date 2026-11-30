@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>我的生词本 · 四级真题练习</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <p><a href="index.html">‹ 返回首页</a></p>
+    <h1>我的生词本</h1>
+    <p id="count-line" style="color:var(--muted)"></p>
+    <p>
+      <button id="theme-toggle" type="button">🌙 深色</button>
+      <button id="clear-all" type="button">清空全部</button>
+    </p>
+  </header>
+  <main id="vocab-list"></main>
+  <footer>
+    生词只保存在本机浏览器中（localStorage），换设备不会同步。
+  </footer>
+</div>
+<script src="assets/common.js"></script>
+<script src="assets/vocab.js"></script>
+</body>
+</html>
