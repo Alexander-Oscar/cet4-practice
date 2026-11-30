@@ -33,10 +33,10 @@
   var lookupState = null; // {word, lang, trans}
 
   /* ---------- sheet geometry (A4 ratio, CSS px) ---------- */
-  var SHEET_W = 640, SHEET_H = 905, SHEET_GAP = 24;
+  var SHEET_W = 720, SHEET_H = 1018, SHEET_GAP = 24;
   var SPREAD_W = SHEET_W * 2 + SHEET_GAP;
   var PAD_T = 64, PAD_B = 56;
-  var CONTENT_H = SHEET_H - PAD_T - PAD_B; // 785
+  var CONTENT_H = SHEET_H - PAD_T - PAD_B; // 898
   var BLOCK_MARGIN = { p: 16, h2: 32, note: 20, masthead: 18 };
 
   /* ---------- helpers ---------- */
@@ -66,6 +66,7 @@
     // paper mode is a fixed app-like viewport (no page scroll); answers scrolls normally
     document.body.style.overflow = paper ? "hidden" : "";
     if (paper) layoutViewport();
+    syncFab();
   }
   tabPaper.addEventListener("click", function () { showTab("paper"); });
   tabAnswers.addEventListener("click", function () { showTab("answers"); });
@@ -201,6 +202,11 @@
 
   var pages = []; // arrays of blocks
   var spreadIndex = 0;
+  var turning = false; // page-turn animation in progress (locks re-entry)
+  var reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  function evtTime(e) {
+    return (typeof e.timeStamp === "number" && e.timeStamp > 0) ? e.timeStamp : Date.now();
+  }
   function totalSpreads() { return Math.max(1, Math.ceil(pages.length / 2)); }
   function repaginate() {
     if (!data) return;
@@ -256,11 +262,44 @@
     document.getElementById("spread-prev").disabled = spreadIndex <= 0;
     document.getElementById("spread-next").disabled = spreadIndex >= totalSpreads() - 1;
   }
-  function goSpread(i) {
+  /* Page turn with a book-like animation: the current spread slides out
+   * with a slight 3D tilt (~220ms, ease-in), the new spread slides in from
+   * the other side (~260ms, ease-out), ~480ms total. The animation only
+   * moves the .spread element's transform — sheet content and ink canvases
+   * are untouched, so strokes stay glued to their pages. During the
+   * animation further turns are locked; reduced-motion users get an
+   * instant switch. */
+  function goSpread(i, animate) {
     var next = Math.max(0, Math.min(totalSpreads() - 1, i));
-    if (next === spreadIndex) return;
-    spreadIndex = next;
-    renderSpread();
+    if (next === spreadIndex || turning) return;
+    var dir = next > spreadIndex ? "next" : "prev";
+    if (animate === false || reduceMotion) {
+      spreadIndex = next;
+      renderSpread();
+      return;
+    }
+    turning = true;
+    cancelLP();
+    var outClass = dir === "next" ? "turn-out-next" : "turn-out-prev";
+    var inClass = dir === "next" ? "turn-in-next" : "turn-in-prev";
+    var spreadEl = stage.querySelector(".spread");
+    function finishTurn() {
+      spreadIndex = next;
+      renderSpread();
+      var newSpread = stage.querySelector(".spread");
+      if (newSpread) {
+        newSpread.classList.add(inClass);
+        void newSpread.offsetWidth; // force reflow so the transition runs
+        newSpread.classList.remove(inClass);
+      }
+      setTimeout(function () { turning = false; }, 260);
+    }
+    if (spreadEl) {
+      spreadEl.classList.add(outClass);
+      setTimeout(finishTurn, 220);
+    } else {
+      finishTurn();
+    }
   }
   document.getElementById("spread-prev").addEventListener("click", function () { goSpread(spreadIndex - 1); });
   document.getElementById("spread-next").addEventListener("click", function () { goSpread(spreadIndex + 1); });
@@ -279,7 +318,7 @@
     var top = stageViewport.getBoundingClientRect().top;
     var reserve = 24;
     var nav = document.getElementById("spread-nav");
-    if (nav) reserve += nav.offsetHeight + 12;
+    if (nav && nav.offsetHeight) reserve += nav.offsetHeight + 12;
     if (!inkbar.classList.contains("hidden")) reserve += inkbar.offsetHeight + 8;
     if (pdfLinks) reserve += pdfLinks.offsetHeight + 8;
     var h = Math.max(320, Math.floor(window.innerHeight - top - reserve));
@@ -337,6 +376,7 @@
   var pinch = null; // {d0, zoom0}
   var gesture = null; // {startX, startY, lastX, lastY, turned, canPan}
   stageViewport.addEventListener("pointerdown", function (e) {
+    if (turning) return;
     if (e.target.closest && e.target.closest("button")) return;
     if (inkMode && penSub === "draw") return; // canvas owns the pointer in draw mode
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -355,6 +395,7 @@
     gesture = {
       startX: e.clientX, startY: e.clientY,
       lastX: e.clientX, lastY: e.clientY,
+      startTime: evtTime(e),
       turned: false,
       canPan: (inkMode && penSub === "move") || contentOverflows(),
     };
@@ -387,10 +428,17 @@
     } else {
       var totalDx = e.clientX - gesture.startX;
       var totalDy = e.clientY - gesture.startY;
-      if (!gesture.turned && Math.abs(totalDx) > 60 && Math.abs(totalDx) > Math.abs(totalDy) * 1.5) {
-        gesture.turned = true;
-        if (totalDx < 0) goSpread(spreadIndex + 1);
-        else goSpread(spreadIndex - 1);
+      if (!gesture.turned && window.CET4Paginate) {
+        // fast flick = turn (pen or finger: pointerType is not checked,
+        // a capacitive pen reports as touch and works the same way);
+        // slow drags pan in move mode and turn in reading mode (see decideSwipe)
+        var dir = window.CET4Paginate.decideSwipe(
+          totalDx, totalDy, evtTime(e) - gesture.startTime, gesture.canPan);
+        if (dir) {
+          gesture.turned = true;
+          cancelLP(); // a swipe must never pop up a lookup
+          goSpread(dir === "next" ? spreadIndex + 1 : spreadIndex - 1);
+        }
       }
     }
   });
@@ -546,27 +594,34 @@
     if (lookupState) C.speak(lookupState.word, "en-US");
   });
 
-  /* long-press (450ms) on a word span */
-  var lpTimer = null, lpTarget = null, lpStart = null;
+  /* long-press (~300ms) on a word — word is picked at the exact touch
+   * point (caretRangeFromPoint / elementFromPoint), not from system
+   * selection (unreliable under touch-action: none). Fires only if the
+   * finger/pen stays put (move > 10px cancels); drawing, panning and
+   * fast swipes cancel it via cancelLP(). */
+  var lpTimer = null, lpStart = null;
   function cancelLP() {
     if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; }
-    lpTarget = null; lpStart = null;
+    lpStart = null;
   }
   [paperView, answersView].forEach(function (view) {
     view.addEventListener("pointerdown", function (e) {
       if (inkMode) return; // drawing takes precedence in ink mode
-      var span = e.target.closest ? e.target.closest(".w") : null;
-      if (!span) return;
-      lpTarget = span;
+      cancelLP();
       lpStart = { x: e.clientX, y: e.clientY };
       lpTimer = setTimeout(function () {
-        var lang = span.classList.contains("zh") ? "zh" : "en";
-        showLookup(span.textContent, lang, span);
+        var wordEl = null;
+        if (window.CET4Paginate && window.CET4Paginate.pickWordAtPoint && lpStart) {
+          wordEl = window.CET4Paginate.pickWordAtPoint(lpStart.x, lpStart.y, document);
+        }
+        if (!wordEl) { cancelLP(); return; }
+        var lang = wordEl.classList.contains("zh") ? "zh" : "en";
+        showLookup(wordEl.textContent, lang, wordEl);
         cancelLP();
-      }, 450);
+      }, 300);
     });
     view.addEventListener("pointermove", function (e) {
-      if (lpTimer && lpStart && Math.hypot(e.clientX - lpStart.x, e.clientY - lpStart.y) > 12) cancelLP();
+      if (lpTimer && lpStart && Math.hypot(e.clientX - lpStart.x, e.clientY - lpStart.y) > 10) cancelLP();
     });
     ["pointerup", "pointercancel", "pointerleave"].forEach(function (evt) {
       view.addEventListener(evt, cancelLP);
@@ -608,6 +663,7 @@
   var drawing = false;
   var curStroke = null;
   var curStrokePage = null;
+  var strokeStart = null; // {x, y, t} of the current stroke's first point
   var activePointerId = null;
   var lastStrokePage = null;
   var INK_KEY_V2 = "cet4.ink.v2." + slug;
@@ -620,6 +676,17 @@
       if (raw) {
         var v2 = JSON.parse(raw);
         inkPages = v2.pages || {};
+        // sheet size changed (640x905 -> 720x1018): rescale stored points
+        // so old strokes stay in the same relative place on the bigger sheet
+        if (v2.sheetW && v2.sheetH && (v2.sheetW !== SHEET_W || v2.sheetH !== SHEET_H)) {
+          var sx = SHEET_W / v2.sheetW, sy = SHEET_H / v2.sheetH;
+          Object.keys(inkPages).forEach(function (k) {
+            (inkPages[k] || []).forEach(function (s) {
+              s.points = s.points.map(function (pt) { return [pt[0] * sx, pt[1] * sy]; });
+            });
+          });
+          saveInk(); // persist the rescaled coordinates
+        }
       } else {
         // migrate v1 (points normalized 0..1 to the old scrolling paper column)
         // onto page 0 scaled to sheet size; approximate, but keeps old notes
@@ -644,7 +711,7 @@
     } catch (e) { inkPages = {}; }
   }
   function saveInk() {
-    try { localStorage.setItem(INK_KEY_V2, JSON.stringify({ version: 2, pages: inkPages })); } catch (e) {}
+    try { localStorage.setItem(INK_KEY_V2, JSON.stringify({ version: 2, sheetW: SHEET_W, sheetH: SHEET_H, pages: inkPages })); } catch (e) {}
   }
   function sheetPoint(canvas, e) {
     // client coords -> sheet CSS px, correct under any zoom/pan transform
@@ -682,12 +749,14 @@
       var page = parseInt(canvas.dataset.page, 10);
       redrawSheetCanvas(canvas);
       canvas.addEventListener("pointerdown", function (e) {
+        if (turning) return;
         if (!inkMode || penSub !== "draw" || drawing) return;
         e.preventDefault();
         e.stopPropagation(); // keep the viewport gesture system out of drawing
         drawing = true;
         activePointerId = e.pointerId;
         curStrokePage = page;
+        strokeStart = { x: e.clientX, y: e.clientY, t: evtTime(e) };
         try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
         curStroke = { color: inkColor, width: inkWidth, points: [sheetPoint(canvas, e)] };
         redrawSheetCanvas(canvas);
@@ -695,6 +764,24 @@
       canvas.addEventListener("pointermove", function (e) {
         if (!drawing || e.pointerId !== activePointerId || !curStroke) return;
         e.preventDefault();
+        // fast horizontal flick = turn the page (pen or finger); a slow
+        // stroke keeps drawing. The stroke is only committed on pointerup,
+        // so cancelling here loses no ink.
+        if (strokeStart && window.CET4Paginate) {
+          var sdir = window.CET4Paginate.decideSwipe(
+            e.clientX - strokeStart.x, e.clientY - strokeStart.y,
+            evtTime(e) - strokeStart.t, true);
+          if (sdir) {
+            drawing = false;
+            activePointerId = null;
+            curStroke = null;
+            strokeStart = null;
+            cancelLP();
+            redrawSheetCanvas(canvas);
+            goSpread(sdir === "next" ? spreadIndex + 1 : spreadIndex - 1);
+            return;
+          }
+        }
         curStroke.points.push(sheetPoint(canvas, e));
         redrawSheetCanvas(canvas);
       });
@@ -702,6 +789,7 @@
         if (!drawing || (e && e.pointerId !== activePointerId)) return;
         drawing = false;
         activePointerId = null;
+        strokeStart = null;
         if (curStroke && curStroke.points.length > 1) {
           var key = String(curStrokePage);
           (inkPages[key] = inkPages[key] || []).push(curStroke);
@@ -716,6 +804,38 @@
     });
   }
 
+  /* ---------- collapsible bars (audio bar + spread nav) ---------- */
+  var audiobar = document.getElementById("audiobar");
+  var spreadNav = document.getElementById("spread-nav");
+  var restoreFab = document.getElementById("restore-fab");
+  var fabAudio = document.getElementById("fab-audio");
+  var fabNav = document.getElementById("fab-nav");
+  var barState = { audio: true, nav: true }; // true = expanded
+  var preInkBars = null; // bar state snapshot taken on entering ink mode
+  function syncFab() {
+    if (!restoreFab) return;
+    var paperTab = !paperView.classList.contains("hidden");
+    fabAudio.classList.toggle("hidden", barState.audio);
+    fabNav.classList.toggle("hidden", barState.nav || !paperTab);
+    restoreFab.classList.toggle("hidden",
+      barState.audio && (barState.nav || !paperTab));
+  }
+  function setBar(name, expanded) {
+    barState[name] = !!expanded;
+    if (name === "audio") audiobar.classList.toggle("collapsed", !expanded);
+    else spreadNav.classList.toggle("collapsed", !expanded);
+    syncFab();
+    layoutViewport();
+  }
+  document.getElementById("audio-collapse").addEventListener("click", function () {
+    setBar("audio", !barState.audio);
+  });
+  document.getElementById("nav-collapse").addEventListener("click", function () {
+    setBar("nav", !barState.nav);
+  });
+  fabAudio.addEventListener("click", function () { setBar("audio", true); });
+  fabNav.addEventListener("click", function () { setBar("nav", true); });
+
   /* ---------- pen mode (draw / move) ---------- */
   function syncPenMode() {
     stageViewport.classList.toggle("pen-draw", inkMode && penSub === "draw");
@@ -728,7 +848,22 @@
     inkbar.classList.toggle("hidden", !inkMode);
     modeBtn.classList.toggle("on", inkMode);
     modeBtn.textContent = inkMode ? "📖 阅读模式" : "✏️ 画笔模式";
-    if (inkMode) { hideLookup(); penSub = "draw"; syncPenMode(); }
+    if (inkMode) {
+      hideLookup(); penSub = "draw"; syncPenMode();
+      // auto-collapse both bars so only the paper + ink toolbar show;
+      // remember the pre-ink state to restore on exit
+      preInkBars = { audio: barState.audio, nav: barState.nav };
+      setBar("audio", false);
+      setBar("nav", false);
+      document.body.classList.add("ink-on");
+    } else {
+      if (preInkBars) {
+        setBar("audio", preInkBars.audio);
+        setBar("nav", preInkBars.nav);
+        preInkBars = null;
+      }
+      document.body.classList.remove("ink-on");
+    }
     layoutViewport();
   });
   document.getElementById("pen-draw").addEventListener("click", function () {

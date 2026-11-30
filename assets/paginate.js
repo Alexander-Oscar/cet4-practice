@@ -56,7 +56,63 @@
     return chunks;
   }
 
-  var api = { splitSentences: splitSentences, chunkText: chunkText };
+  /* ---------- gesture & lookup helpers (pure / DOM-light) ---------- */
+
+  /* Fast-swipe page-turn decision.
+   * dx, dy: total displacement in CSS px from gesture start.
+   * dtMs: elapsed ms since gesture start.
+   * canPan: true when a slow drag already means something else (move mode /
+   * zoomed-in pan, or drawing) — then only a fast flick turns the page.
+   * Returns "next" | "prev" | null.
+   * Thresholds: min 40px horizontal, horizontal-dominant (>= 1.5x the
+   * vertical travel), fast = >= 0.6 px/ms (~600 px/s). In reading mode a
+   * slow drag of >= 60px also turns (keeps the old behaviour). */
+  function decideSwipe(dx, dy, dtMs, canPan) {
+    var adx = Math.abs(dx), ady = Math.abs(dy);
+    if (adx < 40) return null;
+    if (adx < ady * 1.5) return null;
+    var speed = adx / Math.max(dtMs, 1);
+    if (speed >= 0.6) return dx < 0 ? "next" : "prev";
+    if (!canPan && adx >= 60) return dx < 0 ? "next" : "prev";
+    return null;
+  }
+
+  /* Find the word span (.w) at a screen point, for long-press lookup.
+   * doc is the Document (passed in so the function stays unit-testable).
+   * Tries elementFromPoint first, then caretRangeFromPoint /
+   * caretPositionFromPoint, and only accepts a caret hit when the point is
+   * actually inside (or within 4px of) the word's rect, so a tap in a gap
+   * between words does not translate the neighbour. */
+  function pickWordAtPoint(x, y, doc) {
+    var w = null, el, range, node, parent, rect;
+    if (doc.elementFromPoint) {
+      el = doc.elementFromPoint(x, y);
+      if (el && el.closest) {
+        w = el.closest(".w");
+        if (w) return w;
+      }
+    }
+    range = null;
+    if (doc.caretRangeFromPoint) range = doc.caretRangeFromPoint(x, y);
+    else if (doc.caretPositionFromPoint) {
+      var pos = doc.caretPositionFromPoint(x, y);
+      if (pos) range = { startContainer: pos.offsetNode };
+    }
+    if (!range) return null;
+    node = range.startContainer;
+    if (!node) return null;
+    parent = node.nodeType === 1 ? node : node.parentElement;
+    if (!parent || !parent.closest) return null;
+    w = parent.closest(".w");
+    if (!w) return null;
+    if (w.getBoundingClientRect) {
+      rect = w.getBoundingClientRect();
+      if (x < rect.left - 4 || x > rect.right + 4 || y < rect.top - 4 || y > rect.bottom + 4) return null;
+    }
+    return w;
+  }
+
+  var api = { splitSentences: splitSentences, chunkText: chunkText, decideSwipe: decideSwipe, pickWordAtPoint: pickWordAtPoint };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.CET4Paginate = api;
 })(typeof window !== "undefined" ? window : global);

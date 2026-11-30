@@ -10,7 +10,7 @@
   --accent-soft: #e5f1fc;
   --danger: #d70015;
   --ok: #1d7a3d;
-  --reader-fs: 19px;
+  --reader-fs: 20px;
   --radius: 14px;
   --shadow: 0 2px 12px rgba(0, 0, 0, .08);
 }
@@ -60,10 +60,11 @@ button.on { background: var(--accent-soft); border-color: var(--accent); color: 
   border-bottom: 1px solid var(--border);
 }
 .topbar-inner {
-  max-width: 960px; margin: 0 auto; padding: 8px 12px;
+  max-width: 960px; margin: 0 auto; padding: 4px 12px;
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
 }
-.topbar h1 { font-size: 20px; margin: 0; flex: 1; min-width: 120px; }
+.topbar h1 { font-size: 18px; margin: 0; flex: 1; min-width: 120px; }
+.topbar .seg button { min-height: 36px; }
 .topbar .spacer { flex: 1; }
 .seg { display: flex; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .seg button { border: 0; border-radius: 0; min-width: 64px; background: transparent; }
@@ -101,7 +102,7 @@ html[data-theme="dark"] .badge.done { background: #14301c; color: #7ed491; }
 
 /* ---------- reader ---------- */
 .audiobar {
-  position: sticky; top: 61px; z-index: 35;
+  position: sticky; top: 45px; z-index: 35;
   background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .audiobar-inner {
@@ -193,7 +194,7 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
 /* ---------- paper spread ("卷子模式") ---------- */
 .reader-wrap { max-width: none; padding: 0 12px 64px; }
 .reader-wrap .answers { max-width: 860px; margin: 0 auto; }
-.spread-view { max-width: 1400px; margin: 0 auto; }
+.spread-view { max-width: 1560px; margin: 0 auto; }
 .stage-viewport {
   position: relative; overflow: hidden;
   background: var(--surface-2); border-radius: 12px;
@@ -202,13 +203,25 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
 }
 .stage {
   position: absolute; left: 0; top: 0;
-  width: 1304px; height: 905px;
+  width: 1464px; height: 1018px;
   transform-origin: 0 0; will-change: transform;
+  perspective: 1600px;
 }
-.spread { display: flex; gap: 24px; width: 1304px; height: 905px; }
+.spread {
+  display: flex; gap: 24px; width: 1464px; height: 1018px;
+  transition: transform .26s cubic-bezier(.22,.61,.36,1), opacity .26s cubic-bezier(.22,.61,.36,1);
+  will-change: transform, opacity;
+}
+/* page-turn animation: current spread slides out with a slight 3D tilt,
+ * new spread slides in from the other side. Out phase is quicker
+ * (ease-in, .22s), in phase is slower (ease-out, .26s); ~0.48s total. */
+.spread.turn-out-next { transform: translateX(-56px) rotateY(10deg); opacity: 0; transition-duration: .22s; transition-timing-function: cubic-bezier(.55,.06,.68,.19); }
+.spread.turn-out-prev { transform: translateX(56px) rotateY(-10deg); opacity: 0; transition-duration: .22s; transition-timing-function: cubic-bezier(.55,.06,.68,.19); }
+.spread.turn-in-next { transform: translateX(56px) rotateY(-10deg); opacity: 0; }
+.spread.turn-in-prev { transform: translateX(-56px) rotateY(10deg); opacity: 0; }
 .sheet {
-  position: relative; flex: 0 0 640px;
-  width: 640px; height: 905px;
+  position: relative; flex: 0 0 720px;
+  width: 720px; height: 1018px;
   background: #fffefb; color: #1d1d1f;
   border: 1px solid #e3e0d8; border-radius: 4px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, .18);
@@ -237,7 +250,7 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
 .sheet-blank { height: 100%; }
 .ink-sheet {
   position: absolute; inset: 0; z-index: 5;
-  width: 640px; height: 905px;
+  width: 720px; height: 1018px;
   pointer-events: none; touch-action: none;
 }
 .pen-draw .ink-sheet { pointer-events: auto; }
@@ -255,7 +268,7 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
   font-variant-numeric: tabular-nums;
 }
 /* hidden pagination measurement area (same width/font as a sheet) */
-#measure { position: absolute; left: -99999px; top: 0; visibility: hidden; width: 528px; }
+#measure { position: absolute; left: -99999px; top: 0; visibility: hidden; width: 608px; }
 #measure .sheet-content { font-size: var(--reader-fs); line-height: 1.85; }
 
 /* ink canvas (legacy single-canvas rules kept for safety; unused now) */
@@ -263,3 +276,17 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
 /* measure box: hairline padding stops first/last-child margins collapsing
    out of the scroll area, so scrollHeight matches real sheet layout */
 #measure-content { padding-top: 0.01px; padding-bottom: 0.01px; }
+
+/* ---------- collapsible bars + floating restore buttons ---------- */
+.audiobar.collapsed, .spread-nav.collapsed { display: none; }
+.fab {
+  position: fixed; right: 14px; bottom: 14px; z-index: 60;
+  display: flex; gap: 8px;
+}
+body.ink-on .fab { bottom: 76px; } /* clear the sticky ink toolbar */
+.fab-btn {
+  width: 44px; height: 44px; padding: 0;
+  border-radius: 50%; font-size: 20px; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .22);
+}
