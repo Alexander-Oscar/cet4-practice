@@ -9,14 +9,12 @@
 <body>
 <header class="topbar">
   <div class="topbar-inner">
-    <a href="index.html"><button type="button" class="ghost">‹ 返回</button></a>
+    <a href="index.html"><button type="button" class="ghost small">‹ 返回</button></a>
     <h1 id="paper-title">加载中…</h1>
     <div class="seg" role="tablist">
       <button type="button" id="tab-paper" class="on">做题</button>
       <button type="button" id="tab-answers">答案</button>
     </div>
-  </div>
-  <div class="topbar-inner" style="padding-top:0">
     <button type="button" id="mode-toggle" class="small">✏️ 画笔模式</button>
     <button type="button" id="font-minus" class="small">A−</button>
     <button type="button" id="font-plus" class="small">A＋</button>
@@ -38,6 +36,7 @@
       <button type="button" data-rate="1.5">1.5×</button>
     </div>
     <div class="audio-note" id="audio-note"></div>
+    <button type="button" id="audio-collapse" class="small ghost" aria-label="收起听力条">⌃ 收起</button>
   </div>
 </div>
 
@@ -56,6 +55,7 @@
         <button type="button" id="zoom-in" aria-label="放大">＋</button>
         <button type="button" id="zoom-reset">重置</button>
       </span>
+      <button type="button" id="nav-collapse" class="small ghost" aria-label="收起导航条">收起 ⌄</button>
     </div>
   </div>
   <div class="paper answers hidden" id="answers-view"></div>
@@ -74,6 +74,12 @@
     <span style="font-size:14px;color:var(--muted)">画：写字画线；移：拖动页面、双指缩放；画笔下双指也可缩放。</span>
   </div>
   <p id="pdf-links" style="font-size:15px;color:var(--muted)"></p>
+</div>
+
+<!-- floating restore buttons for collapsed bars (shown only when needed) -->
+<div class="fab hidden" id="restore-fab">
+  <button type="button" id="fab-audio" class="fab-btn hidden" aria-label="恢复听力条" title="恢复听力条">♪</button>
+  <button type="button" id="fab-nav" class="fab-btn hidden" aria-label="恢复导航条" title="恢复导航条">⋯</button>
 </div>
 
 <!-- hidden measurement area for pagination (same width/font as a sheet) -->
