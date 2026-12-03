@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>做题 · 四级真题练习</title>
-<link rel="stylesheet" href="assets/style.css?v=20261203a">
+<link rel="stylesheet" href="assets/style.css?v=20261203b">
 </head>
 <body>
 <header class="topbar">
@@ -78,7 +78,8 @@
     <button type="button" id="ink-undo">撤销</button>
     <button type="button" id="ink-clear">清除本套批注</button>
     <button type="button" id="ink-view-reset">⟲ 重置视图</button>
-    <span style="font-size:14px;color:var(--muted)">画：写字画线；擦：擦掉批注；移：拖动页面。画笔下双指捏合或点＋/－也能缩放。</span>
+    <button type="button" id="ink-collapse" class="small ghost">⌄ 收起</button>
+    <span style="font-size:14px;color:var(--muted)">画：写字画线；擦：擦掉批注；移：拖动页面。双指捏合或点＋/－缩放；点「收起」藏起本排，右下角 ✏️ 恢复。</span>
   </div>
   <p id="pdf-links" style="font-size:15px;color:var(--muted)"></p>
 </div>
@@ -88,6 +89,7 @@
   <button type="button" id="fab-audio" class="fab-btn hidden" aria-label="恢复听力条" title="恢复听力条">♪</button>
   <button type="button" id="fab-nav" class="fab-btn hidden" aria-label="恢复导航条" title="恢复导航条">⋯</button>
   <button type="button" id="fab-reset" class="fab-btn hidden" aria-label="重置视图" title="重置视图（100% 并居中）">⟲</button>
+  <button type="button" id="fab-ink" class="fab-btn hidden" aria-label="恢复画笔工具栏" title="恢复画笔工具栏">✏️</button>
 </div>
 
 <!-- hidden measurement area for pagination (same width/font as a sheet) -->
@@ -110,8 +112,8 @@
 </div>
 
 <audio id="audio" preload="metadata"></audio>
-<script src="assets/common.js?v=20261203a"></script>
-<script src="assets/paginate.js?v=20261203a"></script>
-<script src="assets/reader.js?v=20261203a"></script>
+<script src="assets/common.js?v=20261203b"></script>
+<script src="assets/paginate.js?v=20261203b"></script>
+<script src="assets/reader.js?v=20261203b"></script>
 </body>
 </html>
