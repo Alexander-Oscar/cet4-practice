@@ -257,7 +257,8 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
   width: 720px; height: 1018px;
   pointer-events: none; touch-action: none;
 }
-.pen-draw .ink-sheet { pointer-events: auto; }
+.pen-draw .ink-sheet, .pen-erase .ink-sheet { pointer-events: auto; }
+.pen-erase .ink-sheet { cursor: cell; }
 .spread-nav {
   display: flex; align-items: center; justify-content: center;
   gap: 10px; padding: 10px 0 4px; flex-wrap: wrap;

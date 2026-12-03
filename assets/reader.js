@@ -29,7 +29,7 @@
 
   var data = null;
   var inkMode = false;
-  var penSub = "draw"; // "draw" | "move"
+  var penSub = "draw"; // "draw" | "erase" | "move"
   var lookupState = null; // {word, lang, trans}
 
   /* ---------- sheet geometry (A4 ratio, CSS px) ---------- */
@@ -374,6 +374,8 @@
     stage.style.transform = "translate(" + view.tx + "px," + view.ty + "px) scale(" + t + ")";
     var zl = document.getElementById("zoom-label");
     if (zl) zl.textContent = Math.round(view.zoom * 100) + "%";
+    var izl = document.getElementById("ink-zoom-label");
+    if (izl) izl.textContent = Math.round(view.zoom * 100) + "%";
   }
   function setZoom(nz, cx, cy) {
     if (!isFinite(nz)) return;
@@ -395,6 +397,11 @@
   document.getElementById("zoom-in").addEventListener("click", function () { setZoom(view.zoom * 1.25); });
   document.getElementById("zoom-out").addEventListener("click", function () { setZoom(view.zoom / 1.25); });
   document.getElementById("zoom-reset").addEventListener("click", function () { setZoom(1); });
+  // zoom buttons inside the ink toolbar too: the spread nav (with its own
+  // zoom controls) auto-collapses in ink mode, so without these there is
+  // no button zoom while holding the pen
+  document.getElementById("ink-zoom-in").addEventListener("click", function () { setZoom(view.zoom * 1.25); });
+  document.getElementById("ink-zoom-out").addEventListener("click", function () { setZoom(view.zoom / 1.25); });
 
   /* ---------- gestures: swipe to turn, drag to pan, pinch to zoom ---------- */
   var pointers = new Map(); // id -> {x, y}
@@ -406,7 +413,13 @@
     // instead of swallowing it (bug 2); drawing still refuses to start
     // mid-turn in the canvas handler below.
     if (e.target.closest && e.target.closest("button")) return;
-    if (inkMode && penSub === "draw") return; // canvas owns the pointer in draw mode
+    if (inkMode && penSub !== "move") {
+      // canvas owns drawing/erasing; the viewport only tracks the pointer
+      // so a second finger landing on the background can start a pinch
+      inkPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (inkPointers.size === 2) beginInkPinch();
+      return;
+    }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 2) {
       var pts = Array.from(pointers.values());
@@ -478,7 +491,7 @@
    * a double-tap is two dots, and it must never zoom. */
   var lastTap = null; // {x, y, t} of the previous single tap
   function handleTap(x, y) {
-    if (inkMode && penSub === "draw") return;
+    if (inkMode && penSub !== "move") return;
     if (paperView.classList.contains("hidden")) return;
     if (!lookup.classList.contains("hidden")) return; // this tap closed the popup
     var now = Date.now();
@@ -746,6 +759,53 @@
   var strokeStart = null; // {x, y, t} of the current stroke's first point
   var activePointerId = null;
   var lastStrokePage = null;
+  var inkPointers = new Map(); // pointers down on paper while draw/erase
+  var inkPinch = null; // {d0, zoom0} while pinching in draw/erase mode
+  var inkPinchLock = false; // after a pinch, no drawing until all fingers lift
+  function eraserWidth() { return Math.max(18, inkWidth * 7); }
+  /* Second finger down while drawing/erasing: discard the in-progress
+   * stroke (not yet committed, so stored ink is untouched — this holds
+   * for the eraser too, whose preview only exists in the redraw) and
+   * pinch-zoom instead. */
+  function beginInkPinch() {
+    cancelLP();
+    if (drawing) {
+      drawing = false;
+      activePointerId = null;
+      curStroke = null;
+      strokeStart = null;
+      redrawVisibleInk();
+    }
+    var pts = Array.from(inkPointers.values());
+    inkPinch = {
+      d0: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+      zoom0: view.zoom,
+    };
+    inkPinchLock = true;
+  }
+  window.addEventListener("pointermove", function (e) {
+    if (!inkPointers.has(e.pointerId)) return;
+    inkPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (inkPinch && inkPointers.size === 2) {
+      var pts = Array.from(inkPointers.values());
+      var d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (inkPinch.d0 > 0) {
+        var rect = stageViewport.getBoundingClientRect();
+        setZoom(
+          inkPinch.zoom0 * d / inkPinch.d0,
+          (pts[0].x + pts[1].x) / 2 - rect.left,
+          (pts[0].y + pts[1].y) / 2 - rect.top
+        );
+      }
+    }
+  });
+  function inkPointerEnd(e) {
+    inkPointers.delete(e.pointerId);
+    if (inkPointers.size < 2) inkPinch = null;
+    if (inkPointers.size === 0) inkPinchLock = false;
+  }
+  window.addEventListener("pointerup", inkPointerEnd);
+  window.addEventListener("pointercancel", inkPointerEnd);
   var INK_KEY_V2 = "cet4.ink.v2." + slug;
   var INK_KEY_V1 = "cet4.ink." + slug;
 
@@ -803,16 +863,28 @@
   }
   function drawStrokeOn(ctx, stroke) {
     if (!stroke.points.length) return;
-    ctx.strokeStyle = stroke.color;
+    // eraser strokes punch ink out of the canvas only (destination-out);
+    // the paper text is DOM underneath and is never touched. They are
+    // stored like pen strokes, so undo/clear/save all work unchanged.
+    ctx.globalCompositeOperation = stroke.tool === "erase" ? "destination-out" : "source-over";
+    ctx.strokeStyle = stroke.color || "#000";
+    ctx.fillStyle = stroke.color || "#000";
     ctx.lineWidth = stroke.width;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    ctx.beginPath();
-    stroke.points.forEach(function (pt, i) {
-      if (i === 0) ctx.moveTo(pt[0], pt[1]);
-      else ctx.lineTo(pt[0], pt[1]);
-    });
-    ctx.stroke();
+    if (stroke.points.length === 1) {
+      ctx.beginPath();
+      ctx.arc(stroke.points[0][0], stroke.points[0][1], stroke.width / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      stroke.points.forEach(function (pt, i) {
+        if (i === 0) ctx.moveTo(pt[0], pt[1]);
+        else ctx.lineTo(pt[0], pt[1]);
+      });
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = "source-over";
   }
   function redrawSheetCanvas(canvas) {
     var page = parseInt(canvas.dataset.page, 10);
@@ -830,28 +902,35 @@
       redrawSheetCanvas(canvas);
       canvas.addEventListener("pointerdown", function (e) {
         if (turning) return;
-        if (!inkMode || penSub !== "draw" || drawing) return;
+        if (!inkMode || penSub === "move") return;
         e.preventDefault();
         e.stopPropagation(); // keep the viewport gesture system out of drawing
+        inkPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+        if (inkPointers.size === 2) { beginInkPinch(); return; }
+        if (inkPointers.size > 2 || inkPinchLock || drawing) return;
         drawing = true;
         activePointerId = e.pointerId;
         curStrokePage = page;
         strokeStart = { x: e.clientX, y: e.clientY, t: evtTime(e) };
-        try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
-        curStroke = { color: inkColor, width: inkWidth, points: [sheetPoint(canvas, e)] };
+        curStroke = penSub === "erase"
+          ? { tool: "erase", width: eraserWidth(), points: [sheetPoint(canvas, e)] }
+          : { color: inkColor, width: inkWidth, points: [sheetPoint(canvas, e)] };
         redrawSheetCanvas(canvas);
         // long-press lookup works in draw mode too (bug 1): hold still
         // 300ms and the word under the pen is looked up (the stroke is
-        // discarded); moving > 10px cancels it and draws as usual
-        armLP(e.clientX, e.clientY);
+        // discarded); moving > 10px cancels it and draws as usual.
+        // Erasing never arms it — holding the eraser still must just erase.
+        if (penSub === "draw") armLP(e.clientX, e.clientY);
       });
       canvas.addEventListener("pointermove", function (e) {
         if (!drawing || e.pointerId !== activePointerId || !curStroke) return;
         e.preventDefault();
         // fast horizontal flick = turn the page (pen or finger); a slow
         // stroke keeps drawing. The stroke is only committed on pointerup,
-        // so cancelling here loses no ink.
-        if (strokeStart && window.CET4Paginate) {
+        // so cancelling here loses no ink. Draw mode only: a fast eraser
+        // sweep must erase, never turn the page.
+        if (penSub === "draw" && strokeStart && window.CET4Paginate) {
           var sdir = window.CET4Paginate.decideSwipe(
             e.clientX - strokeStart.x, e.clientY - strokeStart.y,
             evtTime(e) - strokeStart.t, true);
@@ -874,7 +953,7 @@
         drawing = false;
         activePointerId = null;
         strokeStart = null;
-        if (curStroke && curStroke.points.length > 1) {
+        if (curStroke && (curStroke.points.length > 1 || curStroke.tool === "erase")) {
           var key = String(curStrokePage);
           (inkPages[key] = inkPages[key] || []).push(curStroke);
           lastStrokePage = curStrokePage;
@@ -929,8 +1008,10 @@
   /* ---------- pen mode (draw / move) ---------- */
   function syncPenMode() {
     stageViewport.classList.toggle("pen-draw", inkMode && penSub === "draw");
+    stageViewport.classList.toggle("pen-erase", inkMode && penSub === "erase");
     stageViewport.classList.toggle("pen-move", inkMode && penSub === "move");
     document.getElementById("pen-draw").classList.toggle("on", penSub === "draw");
+    document.getElementById("pen-erase").classList.toggle("on", penSub === "erase");
     document.getElementById("pen-move").classList.toggle("on", penSub === "move");
   }
   modeBtn.addEventListener("click", function () {
@@ -960,6 +1041,9 @@
   document.getElementById("pen-draw").addEventListener("click", function () {
     penSub = "draw"; syncPenMode();
   });
+  document.getElementById("pen-erase").addEventListener("click", function () {
+    penSub = "erase"; syncPenMode();
+  });
   document.getElementById("pen-move").addEventListener("click", function () {
     penSub = "move"; syncPenMode();
   });
@@ -968,6 +1052,7 @@
     if (sw) {
       inkColor = sw.dataset.color;
       Array.prototype.forEach.call(inkbar.querySelectorAll(".swatch"), function (x) { x.classList.toggle("on", x === sw); });
+      if (penSub === "erase") { penSub = "draw"; syncPenMode(); } // picking a colour means drawing again
     }
   });
   document.getElementById("ink-width").addEventListener("input", function (e) {
