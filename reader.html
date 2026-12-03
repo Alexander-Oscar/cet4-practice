@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>做题 · 四级真题练习</title>
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/style.css?v=20261203a">
 </head>
 <body>
 <header class="topbar">
@@ -62,8 +62,14 @@
   <div class="inkbar hidden" id="inkbar">
     <div class="seg" id="pen-sub">
       <button type="button" id="pen-draw" class="on">✏️ 画</button>
+      <button type="button" id="pen-erase">🧽 擦</button>
       <button type="button" id="pen-move">✋ 移</button>
     </div>
+    <span class="zoomctl">
+      <button type="button" id="ink-zoom-out" aria-label="缩小">－</button>
+      <span class="zoom-label" id="ink-zoom-label">100%</span>
+      <button type="button" id="ink-zoom-in" aria-label="放大">＋</button>
+    </span>
     <span style="font-size:15px;color:var(--muted)">画笔：</span>
     <button type="button" class="swatch on" data-color="#1d1d1f" style="background:#1d1d1f" aria-label="黑色"></button>
     <button type="button" class="swatch" data-color="#d70015" style="background:#d70015" aria-label="红色"></button>
@@ -72,7 +78,7 @@
     <button type="button" id="ink-undo">撤销</button>
     <button type="button" id="ink-clear">清除本套批注</button>
     <button type="button" id="ink-view-reset">⟲ 重置视图</button>
-    <span style="font-size:14px;color:var(--muted)">画：写字画线；移：拖动页面、双指缩放；画笔下双指也可缩放。</span>
+    <span style="font-size:14px;color:var(--muted)">画：写字画线；擦：擦掉批注；移：拖动页面。画笔下双指捏合或点＋/－也能缩放。</span>
   </div>
   <p id="pdf-links" style="font-size:15px;color:var(--muted)"></p>
 </div>
@@ -104,8 +110,8 @@
 </div>
 
 <audio id="audio" preload="metadata"></audio>
-<script src="assets/common.js"></script>
-<script src="assets/paginate.js"></script>
-<script src="assets/reader.js"></script>
+<script src="assets/common.js?v=20261203a"></script>
+<script src="assets/paginate.js?v=20261203a"></script>
+<script src="assets/reader.js?v=20261203a"></script>
 </body>
 </html>
