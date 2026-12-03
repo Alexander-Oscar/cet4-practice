@@ -229,6 +229,10 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
 .spread.turn-in-next { transform: translateX(56px) rotateY(-10deg); opacity: 0; }
 .spread.turn-in-prev { transform: translateX(-56px) rotateY(10deg); opacity: 0; }
 .sheet {
+  /* border-box: 720x1018 is the whole sheet incl. padding (content
+   * 608x898, matching the pagination measure box). Without it the sheet
+   * renders 834 wide and the right edge is clipped, worst in single mode. */
+  box-sizing: border-box;
   position: relative; flex: 0 0 720px;
   width: 720px; height: 1018px;
   background: #fffefb; color: #1d1d1f;
