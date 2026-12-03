@@ -206,18 +206,33 @@
   }
 
   var pages = []; // arrays of blocks
-  var spreadIndex = 0;
+  var spreadIndex = 0; // view index: spread # in double mode, page # in single mode
+  /* Single-page mode for phones: one sheet fills the screen instead of a
+   * two-page spread shrunk to half width. Remembered per device; narrow
+   * screens default to single, wide screens to double. */
+  var viewMode = "spread";
+  try {
+    var savedMode = localStorage.getItem("cet4.viewMode");
+    if (savedMode === "single" || savedMode === "spread") viewMode = savedMode;
+    else if (window.innerWidth < 760) viewMode = "single";
+  } catch (e) { if (window.innerWidth < 760) viewMode = "single"; }
+  function isSingle() { return viewMode === "single"; }
+  function viewWidth() { return isSingle() ? SHEET_W : SPREAD_W; }
+  function firstPageIndex() { return isSingle() ? spreadIndex : spreadIndex * 2; }
   var turning = false; // page-turn animation in progress (locks re-entry)
   var reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   function evtTime(e) {
     return (typeof e.timeStamp === "number" && e.timeStamp > 0) ? e.timeStamp : Date.now();
   }
-  function totalSpreads() { return Math.max(1, Math.ceil(pages.length / 2)); }
+  function totalSpreads() {
+    return Math.max(1, isSingle() ? pages.length : Math.ceil(pages.length / 2));
+  }
   function repaginate() {
     if (!data) return;
-    var first = spreadIndex * 2;
+    var first = firstPageIndex();
     pages = paginateBlocks(buildBlocks());
-    spreadIndex = Math.max(0, Math.min(totalSpreads() - 1, Math.floor(first / 2)));
+    spreadIndex = Math.max(0, Math.min(totalSpreads() - 1,
+      isSingle() ? first : Math.floor(first / 2)));
     renderSpread();
   }
 
@@ -247,11 +262,12 @@
   }
   function renderSpread() {
     stage.innerHTML = "";
+    stage.classList.toggle("single", isSingle());
     var spread = document.createElement("div");
-    spread.className = "spread";
-    var i1 = spreadIndex * 2, i2 = i1 + 1;
+    spread.className = "spread" + (isSingle() ? " single" : "");
+    var i1 = firstPageIndex(), i2 = i1 + 1;
     spread.appendChild(makeSheet(pages[i1], i1));
-    spread.appendChild(makeSheet(pages[i2], i2));
+    if (!isSingle()) spread.appendChild(makeSheet(pages[i2], i2));
     stage.appendChild(spread);
     C.tokenize(stage);
     setupSheetCanvases();
@@ -259,11 +275,17 @@
     applyView();
   }
   function updateSpreadLabel() {
-    var first = spreadIndex * 2 + 1;
-    var last = Math.min(first + 1, pages.length);
-    spreadLabel.textContent = pages.length > 1
-      ? "第 " + first + "–" + last + " 页 / 共 " + pages.length + " 页"
-      : "第 1 页 / 共 1 页";
+    if (isSingle()) {
+      spreadLabel.textContent = "第 " + (spreadIndex + 1) + " 页 / 共 " + pages.length + " 页";
+    } else {
+      var first = spreadIndex * 2 + 1;
+      var last = Math.min(first + 1, pages.length);
+      spreadLabel.textContent = pages.length > 1
+        ? "第 " + first + "–" + last + " 页 / 共 " + pages.length + " 页"
+        : "第 1 页 / 共 1 页";
+    }
+    document.getElementById("spread-prev").textContent = isSingle() ? "‹ 上一页" : "‹ 上一跨页";
+    document.getElementById("spread-next").textContent = isSingle() ? "下一页 ›" : "下一跨页 ›";
     document.getElementById("spread-prev").disabled = spreadIndex <= 0;
     document.getElementById("spread-next").disabled = spreadIndex >= totalSpreads() - 1;
   }
@@ -320,6 +342,24 @@
   }
   document.getElementById("spread-prev").addEventListener("click", function () { goSpread(spreadIndex - 1); });
   document.getElementById("spread-next").addEventListener("click", function () { goSpread(spreadIndex + 1); });
+  function syncViewModeBtn() {
+    var b = document.getElementById("view-mode-toggle");
+    b.textContent = isSingle() ? "📱 单面" : "📖 双面";
+    b.classList.toggle("on", isSingle());
+  }
+  document.getElementById("view-mode-toggle").addEventListener("click", function () {
+    var first = firstPageIndex(); // keep the same page in view across modes
+    viewMode = isSingle() ? "spread" : "single";
+    try { localStorage.setItem("cet4.viewMode", viewMode); } catch (e) {}
+    spreadIndex = isSingle()
+      ? Math.min(first, Math.max(0, pages.length - 1))
+      : Math.floor(first / 2);
+    syncViewModeBtn();
+    renderSpread();
+    layoutViewport();
+    resetView();
+  });
+  syncViewModeBtn();
   document.addEventListener("keydown", function (e) {
     if (paperView.classList.contains("hidden")) return;
     var t = e.target;
@@ -346,12 +386,12 @@
   function computeFit() {
     var vw = stageViewport.clientWidth, vh = stageViewport.clientHeight;
     if (vw <= 0 || vh <= 0) { view.fit = 1; return; }
-    view.fit = Math.min(vw / SPREAD_W, vh / SHEET_H, 1.5);
+    view.fit = Math.min(vw / viewWidth(), vh / SHEET_H, 1.5);
     if (!(view.fit > 0)) view.fit = 1;
   }
   function contentSize() {
     var t = view.fit * view.zoom;
-    return { w: SPREAD_W * t, h: SHEET_H * t, total: t };
+    return { w: viewWidth() * t, h: SHEET_H * t, total: t };
   }
   function contentOverflows() {
     var cs = contentSize();

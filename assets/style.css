@@ -214,6 +214,8 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
   transform-origin: 0 0; will-change: transform;
   perspective: 1600px;
 }
+.stage.single { width: 720px; }
+.spread.single { width: 720px; }
 .spread {
   display: flex; gap: 24px; width: 1464px; height: 1018px;
   transition: transform .22s cubic-bezier(.22,.61,.36,1), opacity .22s cubic-bezier(.22,.61,.36,1);
