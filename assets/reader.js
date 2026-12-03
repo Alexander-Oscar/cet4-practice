@@ -65,7 +65,12 @@
     tabAnswers.classList.toggle("on", !paper);
     // paper mode is a fixed app-like viewport (no page scroll); answers scrolls normally
     document.body.style.overflow = paper ? "hidden" : "";
-    if (paper) layoutViewport();
+    if (paper) {
+      // a leftover scroll offset pushes the stage up under the sticky
+      // top bar and hides the first lines, with no pan range to recover
+      window.scrollTo(0, 0);
+      layoutViewport();
+    }
     syncFab();
   }
   tabPaper.addEventListener("click", function () { showTab("paper"); });
@@ -353,18 +358,21 @@
     return cs.w > stageViewport.clientWidth + 1 || cs.h > stageViewport.clientHeight + 1;
   }
   function clampPan() {
-    // after any zoom/pan change the spread is pulled back inside the
-    // viewport (centred when it fits) so it can never be panned or zoomed
-    // out of sight — the safety net for bug 3
+    // The spread can never be panned or zoomed out of sight (bug 3 safety
+    // net), but allow ~140px of slack past the fitted/clamped position:
+    // when the spread fits exactly, a hard centre-lock means the top
+    // lines cannot be dragged into view if the stage sits partly under
+    // the page chrome — previously only zooming in unlocked movement.
     var vw = stageViewport.clientWidth, vh = stageViewport.clientHeight;
     var cs = contentSize();
-    var clamp = (window.CET4Paginate && window.CET4Paginate.clampPanValue) ||
-      function (pos, vs, csz) {
-        if (csz <= vs) return (vs - csz) / 2;
-        return Math.max(vs - csz, Math.min(0, pos));
-      };
-    view.tx = clamp(view.tx, vw, cs.w);
-    view.ty = clamp(view.ty, vh, cs.h);
+    var M = 140;
+    function range(pos, vs, csz) {
+      var lo = csz <= vs ? (vs - csz) / 2 : vs - csz;
+      var hi = csz <= vs ? (vs - csz) / 2 : 0;
+      return Math.max(lo - M, Math.min(hi + M, pos));
+    }
+    view.tx = range(view.tx, vw, cs.w);
+    view.ty = range(view.ty, vh, cs.h);
     if (!isFinite(view.tx)) view.tx = 0;
     if (!isFinite(view.ty)) view.ty = 0;
   }
@@ -376,6 +384,7 @@
     if (zl) zl.textContent = Math.round(view.zoom * 100) + "%";
     var izl = document.getElementById("ink-zoom-label");
     if (izl) izl.textContent = Math.round(view.zoom * 100) + "%";
+    syncFab(); // reset-view button also appears after panning off-centre
   }
   function setZoom(nz, cx, cy) {
     if (!isFinite(nz)) return;
@@ -392,8 +401,15 @@
     syncFab(); // the reset-view button appears whenever zoom != 100%
   }
   /* Back to 100% and centred — the always-available escape hatch if the
-   * view ever ends up somewhere unexpected. */
-  function resetView() { setZoom(1); }
+   * view ever ends up somewhere unexpected. Centres explicitly: with pan
+   * slack, setZoom(1) alone would keep an off-centre offset. */
+  function resetView() {
+    view.zoom = 1;
+    var cs = contentSize();
+    view.tx = (stageViewport.clientWidth - cs.w) / 2;
+    view.ty = (stageViewport.clientHeight - cs.h) / 2;
+    applyView();
+  }
   document.getElementById("zoom-in").addEventListener("click", function () { setZoom(view.zoom * 1.25); });
   document.getElementById("zoom-out").addEventListener("click", function () { setZoom(view.zoom / 1.25); });
   document.getElementById("zoom-reset").addEventListener("click", function () { setZoom(1); });
@@ -974,19 +990,33 @@
   var fabAudio = document.getElementById("fab-audio");
   var fabNav = document.getElementById("fab-nav");
   var fabReset = document.getElementById("fab-reset");
+  var fabInk = document.getElementById("fab-ink");
   var barState = { audio: true, nav: true }; // true = expanded
   var preInkBars = null; // bar state snapshot taken on entering ink mode
+  var inkbarCollapsed = false; // ink toolbar hidden by its 收起 button
   function syncFab() {
-    if (!restoreFab) return;
+    if (!restoreFab || typeof barState === "undefined" || !fabInk) return;
     var paperTab = !paperView.classList.contains("hidden");
     // the reset-view button shows whenever the view is off its default
-    // (zoomed or panned) so there is always a way back to 100% + centred
-    var viewOffDefault = !!(view && Math.abs(view.zoom - 1) > 0.001);
+    // (zoomed or panned off-centre) so there is always a way back
+    var cs = contentSize();
+    var viewOffDefault = !!(view && (Math.abs(view.zoom - 1) > 0.001
+      || Math.abs(view.tx - (stageViewport.clientWidth - cs.w) / 2) > 2
+      || Math.abs(view.ty - (stageViewport.clientHeight - cs.h) / 2) > 2));
+    var inkFab = inkMode && inkbarCollapsed && paperTab;
     fabAudio.classList.toggle("hidden", barState.audio);
     fabNav.classList.toggle("hidden", barState.nav || !paperTab);
     fabReset.classList.toggle("hidden", !viewOffDefault || !paperTab);
+    fabInk.classList.toggle("hidden", !inkFab);
     restoreFab.classList.toggle("hidden",
-      barState.audio && (barState.nav || !paperTab) && !viewOffDefault);
+      barState.audio && (barState.nav || !paperTab) && !viewOffDefault && !inkFab);
+  }
+  function setInkbarCollapsed(v) {
+    inkbarCollapsed = !!v;
+    inkbar.classList.toggle("hidden", !inkMode || inkbarCollapsed);
+    document.body.classList.toggle("inkbar-collapsed", inkMode && inkbarCollapsed);
+    syncFab();
+    layoutViewport(); // stage grows/shrinks with the toolbar
   }
   function setBar(name, expanded) {
     barState[name] = !!expanded;
@@ -1004,6 +1034,11 @@
   fabAudio.addEventListener("click", function () { setBar("audio", true); });
   fabNav.addEventListener("click", function () { setBar("nav", true); });
   fabReset.addEventListener("click", function () { resetView(); });
+  fabInk.addEventListener("click", function () { setInkbarCollapsed(false); });
+  document.getElementById("ink-collapse").addEventListener("click", function () {
+    setInkbarCollapsed(true);
+  });
+  inkbar.addEventListener("contextmenu", function (e) { e.preventDefault(); });
 
   /* ---------- pen mode (draw / move) ---------- */
   function syncPenMode() {
@@ -1016,26 +1051,30 @@
   }
   modeBtn.addEventListener("click", function () {
     inkMode = !inkMode;
-    inkbar.classList.toggle("hidden", !inkMode);
     modeBtn.classList.toggle("on", inkMode);
     modeBtn.textContent = inkMode ? "📖 阅读模式" : "✏️ 画笔模式";
     if (inkMode) {
       hideLookup(); penSub = "draw"; syncPenMode();
+      window.scrollTo(0, 0); // stage must not sit under the sticky top bar
       // auto-collapse both bars so only the paper + ink toolbar show;
       // remember the pre-ink state to restore on exit
       preInkBars = { audio: barState.audio, nav: barState.nav };
       setBar("audio", false);
       setBar("nav", false);
       document.body.classList.add("ink-on");
+      setInkbarCollapsed(false); // toolbar starts visible, 收起 hides it
     } else {
+      inkbar.classList.add("hidden");
+      document.body.classList.remove("ink-on");
+      document.body.classList.remove("inkbar-collapsed");
       if (preInkBars) {
         setBar("audio", preInkBars.audio);
         setBar("nav", preInkBars.nav);
         preInkBars = null;
       }
-      document.body.classList.remove("ink-on");
+      syncFab();
+      layoutViewport();
     }
-    layoutViewport();
   });
   document.getElementById("ink-view-reset").addEventListener("click", resetView);
   document.getElementById("pen-draw").addEventListener("click", function () {

@@ -150,7 +150,10 @@ html[data-theme="dark"] .badge.done { background: #14301c; color: #7ed491; }
   position: sticky; bottom: 0; z-index: 30;
   background: var(--surface); border-top: 1px solid var(--border);
   padding: 8px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  /* palm/pen resting near the bottom must not select the toolbar labels */
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
+.inkbar button { -webkit-tap-highlight-color: transparent; }
 .inkbar .swatch {
   width: 44px; height: 44px; border-radius: 50%; border: 3px solid transparent; padding: 0;
 }
@@ -289,6 +292,7 @@ footer { color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.
   display: flex; gap: 8px;
 }
 body.ink-on .fab { bottom: 76px; } /* clear the sticky ink toolbar */
+body.ink-on.inkbar-collapsed .fab { bottom: 14px; } /* toolbar hidden: drop back down */
 .fab-btn {
   width: 44px; height: 44px; padding: 0;
   border-radius: 50%; font-size: 20px; line-height: 1;
